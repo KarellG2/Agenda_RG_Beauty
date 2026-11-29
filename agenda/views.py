@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta
 from uuid import uuid4
 
-from django.http import HttpResponseNotAllowed
+from django.http import HttpResponse, HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import get_object_or_404, render, redirect
 from .forms import *
 from django.contrib import messages
@@ -13,13 +13,17 @@ from django.contrib.auth import (
     update_session_auth_hash,
 )
 from django.contrib.auth.decorators import user_passes_test
-from django.db.models import Count, Max, Min, Q
+from django.db.models import Count, F, Max, Min, Q
 from django.db import transaction
 from django.db.models.deletion import ProtectedError
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from .models import *
+from . import mercado_pago
 from .utility import registrar_accion
 from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_http_methods, require_POST
 from django.core.paginator import Paginator
 from functools import wraps
 from django.contrib.auth.views import redirect_to_login
@@ -124,6 +128,7 @@ def ver_citas_cliente(request):
         id_cliente=cliente
     ).select_related(
         'id_personal',
+        'id_abono',
         'id_personal_servicio__id_servicio',
         'id_personal_servicio__id_personal'
     ).prefetch_related('etiquetas').order_by('fecha', 'hora') #<- prefetch optimizar
@@ -172,6 +177,7 @@ def _reserva_permitida(request, pk):
     reserva = get_object_or_404(
         Reserva.objects.select_related(
             'id_cliente',
+            'id_abono',
             'id_personal',
             'id_personal_servicio__id_servicio',
             'id_personal_servicio__id_personal',
@@ -201,7 +207,148 @@ def reserva_detalle(request, pk):
     reserva, respuesta = _reserva_permitida(request, pk)
     if respuesta:
         return respuesta
-    return render(request, 'reserva_detalle.html', {'reserva': reserva})
+    return render(request, 'reserva_detalle.html', {
+        'reserva': reserva,
+        'vista_cliente': not es_personal(request.user),
+    })
+
+
+@never_cache
+@requiere_rol(es_cliente, login_url='login_cliente')
+@require_http_methods(['GET', 'POST'])
+def pagar_cita_cliente(request, pk=None):
+    cliente = _cliente_actual(request)
+    citas_propias = Reserva.objects.filter(id_cliente=cliente)
+    if request.method == 'POST':
+        cita_id = request.POST.get('cita', '')
+        modalidad = request.POST.get('modalidad')
+        if (
+            not 0 < len(cita_id) <= 10
+            or not cita_id.isascii()
+            or not cita_id.isdecimal()
+            or modalidad not in (*Reserva.ModalidadPago.values, 'saldo')
+        ):
+            messages.error(request, 'Selecciona una cita y una opción de pago.')
+            return redirect('pagar_cita_cliente')
+        with transaction.atomic():
+            reserva = get_object_or_404(citas_propias.select_for_update(), pk=cita_id)
+            if not reserva.gestionable_por_cliente:
+                messages.error(request, 'Esta cita ya no está disponible para pagar.')
+                return redirect('pagar_cita_cliente')
+            if modalidad == 'saldo' and reserva.puede_pagar_saldo:
+                pago = reserva.id_abono
+                pago.saldo_pagado += reserva.saldo_restante
+                pago.save(update_fields=['saldo_pagado'])
+                messages.success(request, 'El saldo de tu cita quedó pagado.')
+                return redirect('ver_citas_cliente')
+            if modalidad == 'saldo' or reserva.id_abono_id:
+                messages.error(request, 'Esta cita ya no está disponible para ese pago.')
+                return redirect('pagar_cita_cliente')
+            if reserva.enlace_mercado_pago and mercado_pago.disponible():
+                return redirect(reserva.enlace_mercado_pago)
+            reserva.precio_acordado = reserva.precio_cita
+            reserva.modalidad_pago = modalidad
+            if mercado_pago.disponible():
+                reserva.referencia_mercado_pago = uuid4()
+                try:
+                    importe, enlace = mercado_pago.crear_checkout(reserva)
+                except mercado_pago.MercadoPagoError:
+                    messages.error(request, 'No se pudo abrir Mercado Pago. Inténtalo de nuevo.')
+                    return redirect('reserva_confirmar_cliente', pk=reserva.pk)
+                reserva.importe_mercado_pago = importe
+                reserva.enlace_mercado_pago = enlace
+                reserva.save(update_fields=[
+                    'precio_acordado', 'modalidad_pago', 'referencia_mercado_pago',
+                    'importe_mercado_pago', 'enlace_mercado_pago',
+                ])
+                return redirect(enlace)
+            if reserva.enlace_mercado_pago:
+                messages.error(request, 'Esta cita ya tiene un pago en línea iniciado.')
+                return redirect('pagar_cita_cliente')
+            reserva.id_abono = PagoAbono.objects.create(
+                valor=reserva.importe_pago_solicitado,
+                fecha=timezone.localdate(),
+                simulado=True,
+            )
+            reserva.estado = 'confirmado'
+            reserva.save(update_fields=['precio_acordado', 'modalidad_pago', 'id_abono', 'estado'])
+        messages.success(request, 'Tu cita ha sido confirmada.')
+        return redirect('ver_citas_cliente')
+
+    ahora = timezone.localtime()
+    citas = citas_propias.filter(
+        Q(id_abono__isnull=True)
+        | Q(
+            id_abono__simulado=True,
+            modalidad_pago=Reserva.ModalidadPago.ABONO,
+            precio_acordado__gt=F('id_abono__valor') + F('id_abono__saldo_pagado'),
+        ),
+    ).exclude(estado='cancelado').filter(
+        Q(fecha__gt=ahora.date()) | Q(fecha=ahora.date(), hora__gt=ahora.time()),
+    ).select_related('id_abono', 'id_personal_servicio__id_servicio').order_by('fecha', 'hora', 'pk')
+    seleccion = str(pk) if pk is not None else request.GET.get('cita', '')
+    reserva = None
+    if seleccion:
+        if len(seleccion) > 10 or not seleccion.isascii() or not seleccion.isdecimal():
+            return redirect('pagar_cita_cliente')
+        reserva = get_object_or_404(citas, pk=seleccion)
+    return render(request, 'pagar_cita_cliente.html', {
+        'citas': citas,
+        'reserva': reserva,
+        'pago_en_linea': mercado_pago.disponible(),
+    })
+
+
+@csrf_exempt
+@require_POST
+def mercado_pago_webhook(request):
+    if not mercado_pago.disponible():
+        return HttpResponse(status=503)
+    pago_id = request.GET.get('data.id', '')
+    if not 0 < len(pago_id) <= 32 or not pago_id.isascii() or not pago_id.isdecimal():
+        return HttpResponse(status=400)
+    if not mercado_pago.firma_valida(request, pago_id):
+        return HttpResponse(status=403)
+    try:
+        mercado_pago.verificar_pago(pago_id)
+    except mercado_pago.MercadoPagoError:
+        return HttpResponse(status=503)
+    return HttpResponse(status=200)
+
+
+def _reagendar_reserva_cliente(request, reserva):
+    if request.method == 'GET' and 'horarios' in request.GET:
+        if not reserva.gestionable_por_cliente:
+            return JsonResponse({'horarios': []}, status=409)
+        try:
+            fecha = date.fromisoformat(request.GET['horarios'])
+        except ValueError:
+            return JsonResponse({'horarios': []}, status=400)
+        return JsonResponse({'horarios': horarios_para_reagendar(reserva, fecha)})
+    if not reserva.gestionable_por_cliente:
+        messages.error(request, 'Esta cita ya no se puede reagendar.')
+        return redirect('ver_citas_cliente')
+    if request.method == 'POST':
+        with transaction.atomic():
+            reserva = get_object_or_404(Reserva.objects.select_for_update(), pk=reserva.pk)
+            if not reserva.gestionable_por_cliente:
+                messages.error(request, 'Esta cita ya no se puede reagendar.')
+                return redirect('ver_citas_cliente')
+            Personal.objects.select_for_update().get(pk=reserva.id_personal_id)
+            form = ReagendarReservaForm(request.POST, instance=reserva)
+            if form.is_valid():
+                reserva.save(update_fields=['fecha', 'hora'])
+                messages.success(request, 'Tu cita ha sido reagendada.')
+                return redirect('ver_citas_cliente')
+    elif request.method == 'GET':
+        form = ReagendarReservaForm(instance=reserva)
+    else:
+        return HttpResponseNotAllowed(['GET', 'POST'])
+    return render(request, 'reserva_admin_form.html', {
+        'reserva': reserva,
+        'form': form,
+        'reagendar': True,
+    })
 
 @never_cache
 @requiere_rol(es_usuario_reserva, login_url='login_cliente')
@@ -210,23 +357,43 @@ def reserva_editar(request, pk):
     if respuesta:
         return respuesta
 
+    if not es_personal(request.user):
+        return _reagendar_reserva_cliente(request, reserva)
+
     es_admin = request.user.is_staff
     form_class = ReservaAdminForm if es_admin else ReservaForm
     if request.method == 'POST':
-        form = form_class(request.POST, instance=reserva, cliente=reserva.id_cliente)
-        if form.is_valid():
-            with transaction.atomic():
+        with transaction.atomic():
+            personal_autorizado = reserva.id_personal_id
+            reserva = get_object_or_404(Reserva.objects.select_for_update(), pk=pk)
+            if not es_admin and reserva.id_personal_id != personal_autorizado:
+                return render(request, 'acceso_denegado.html', status=403)
+            form = form_class(request.POST, instance=reserva, cliente=reserva.id_cliente)
+            if form.is_valid():
                 reserva = form.save(commit=False)
                 reserva.id_personal = reserva.id_personal_servicio.id_personal
+                Personal.objects.select_for_update().get(pk=reserva.id_personal_id)
+                if reserva.estado != 'cancelado' and reserva_se_superpone(
+                    reserva.id_personal_servicio, reserva.fecha, reserva.hora, excluir_reserva=reserva,
+                ):
+                    form.add_error('hora', 'Ese profesional ya tiene una cita en ese horario.')
+                    return render(request, 'reserva_admin_form.html', {
+                        'form': form, 'reserva': reserva, 'es_admin': es_admin,
+                    })
+                if es_admin and reserva.estado == 'confirmado' and not reserva.id_abono_id:
+                    reserva.precio_acordado = reserva.precio_cita
+                    reserva.id_abono = PagoAbono.objects.create(
+                        valor=reserva.importe_pago_solicitado,
+                        fecha=timezone.localdate(),
+                    )
+                if es_admin and reserva.id_abono_id and reserva.estado != 'cancelado':
+                    reserva.estado = 'confirmado'
                 reserva.save()
                 form.save_m2m()
-            if request.user.is_staff:
-                registrar_accion(
-                    request.user,
-                    f'Se actualizó la reserva #{reserva.pk}.',
-                )
-            messages.success(request, 'La reserva se actualizó correctamente.')
-            return redirect('reserva_detalle', pk=reserva.pk)
+                if es_admin:
+                    registrar_accion(request.user, f'Se actualizó la reserva #{reserva.pk}.')
+                messages.success(request, 'La reserva se actualizó correctamente.')
+                return redirect('reserva_detalle', pk=reserva.pk)
     elif request.method == 'GET':
         form = form_class(instance=reserva, cliente=reserva.id_cliente)
     else:
@@ -251,6 +418,26 @@ def reserva_eliminar(request, pk):
     reserva, respuesta = _reserva_permitida(request, pk)
     if respuesta:
         return respuesta
+    if not request.user.is_staff:
+        if request.method == 'GET':
+            if not reserva.gestionable_por_cliente:
+                messages.error(request, 'Esta cita ya no se puede cancelar.')
+                return redirect('ver_citas_cliente')
+            return render(request, 'reserva_accion_cliente.html', {'reserva': reserva})
+        if request.method != 'POST':
+            return HttpResponseNotAllowed(['GET', 'POST'])
+        with transaction.atomic():
+            reserva = get_object_or_404(Reserva.objects.select_for_update(), pk=pk)
+            if reserva.gestionable_por_cliente:
+                reserva.estado = 'cancelado'
+                reserva.save(update_fields=['estado'])
+                aviso = 'Tu cita ha sido cancelada.'
+                if reserva.id_abono_id and not reserva.id_abono.simulado:
+                    aviso += ' El equipo gestionará el reembolso de tu pago en 2 a 3 días.'
+                messages.success(request, aviso)
+            elif reserva.estado != 'cancelado':
+                messages.error(request, 'Esta cita ya no se puede cancelar.')
+        return redirect('ver_citas_cliente')
     if request.method == 'GET':
         return render(request, 'reserva_confirmar_eliminar.html', {
             'reserva': reserva,
@@ -282,6 +469,15 @@ def agendar_cita(request):
             user_model = get_user_model()
             nuevo_usuario = None
             with transaction.atomic():
+                servicio = form.cleaned_data['id_personal_servicio']
+                Personal.objects.select_for_update().get(pk=servicio.id_personal_id)
+                if reserva_se_superpone(
+                    servicio,
+                    form.cleaned_data['fecha'],
+                    datetime.strptime(form.cleaned_data['hora'], '%H:%M').time(),
+                ):
+                    form.add_error('hora', 'Ese profesional ya tiene una cita en ese horario.')
+                    return render(request, 'agendar_cita_cliente.html', {'form': form})
                 if cliente is None:
                     correo = form.cleaned_data['correo_cliente'].strip().lower()
                     telefono = form.cleaned_data['telefono_cliente'].strip()
@@ -451,7 +647,8 @@ def agendar_cita_admin(request):
         )
     except ValueError:
         fecha_seleccionada = hoy
-        messages.warning(request, 'La fecha indicada no es válida; se muestra la fecha de hoy.')
+        fecha_param = ''
+        messages.warning(request, 'Selecciona una fecha válida.')
 
     vista = request.GET.get('vista', 'diaria')
     if vista not in {'diaria', 'semanal'}:
@@ -469,8 +666,7 @@ def agendar_cita_admin(request):
     if personal_actual:
         query = query.filter(id_personal=personal_actual)
 
-    busqueda_sin_fecha = not fecha_param and bool(cliente_busqueda)
-    if not busqueda_sin_fecha:
+    if fecha_param:
         query = query.filter(fecha__range=(inicio_periodo, fin_periodo))
     if cliente_busqueda:
         query = query.filter(id_cliente__nombre_c__icontains=cliente_busqueda)
@@ -489,6 +685,10 @@ def agendar_cita_admin(request):
         query = query.filter(estado=estado_filtro)
     else:
         estado_filtro = ''
+
+    filtros_activos = bool(fecha_param or cliente_busqueda or servicio_filtro or estado_filtro)
+    if not filtros_activos:
+        query = query.none()
 
     asignaciones_query = ServicioPersonal.objects.all()
     if personal_actual:
@@ -554,6 +754,7 @@ def agendar_cita_admin(request):
         'servicio_filtro': servicio_filtro,
         'estado_filtro': estado_filtro,
         'estados': estados,
+        'filtros_activos': filtros_activos,
     })
 
 @never_cache
@@ -944,12 +1145,20 @@ def acceso(request):
     return render(request, 'acceso.html')
 
 
+def _destino_login(request):
+    destino = request.POST.get('next') or request.GET.get('next', '')
+    if destino.startswith('/') and url_has_allowed_host_and_scheme(
+        destino, allowed_hosts={request.get_host()}, require_https=request.is_secure(),
+    ):
+        return destino
+    return ''
+
+
 def login_view(request):
+    destino = _destino_login(request)
     if request.user.is_authenticated:
-        if request.user.is_staff:
-            return redirect('agendar_cita_admin')
-        if Personal.objects.filter(usuario=request.user).exists():
-            return redirect('agendar_cita_admin')
+        if es_personal(request.user):
+            return redirect(destino or 'agendar_cita_admin')
         return redirect('home')
 
     if request.method == 'POST':
@@ -958,35 +1167,32 @@ def login_view(request):
             nombre = form.cleaned_data['nombre']
             password = form.cleaned_data['password']
             user = authenticate(request, username=nombre, password=password)
-            if user is not None and user.is_staff:
+            if user is not None and es_personal(user):
                 login(request, user)
                 messages.success(request, 'Sesión iniciada correctamente.')
-                return redirect('agendar_cita_admin')
-            if user is not None and Personal.objects.filter(usuario=user).exists():
-                login(request, user)
-                messages.success(request, 'Sesión iniciada correctamente.')
-                return redirect('agendar_cita_admin')
+                return redirect(destino or 'agendar_cita_admin')
             messages.error(
                 request,
                 'Nombre de usuario o contraseña incorrectos.',
             )
     else:
         form = AutenticacionForm()
-    return render(request, 'login_admin.html', {'form': form})
+    return render(request, 'login_admin.html', {'form': form, 'next': destino})
 
 def verificar_codigo(request):
-    return render(request, 'forms/codigo_verificacion.html')
+    return redirect('acceso')
 
+@require_POST
 def logout_view(request):
     logout(request)
-    request.session.pop('cliente_id', None)
     return redirect('home')
 
 def login_cliente(request):
+    destino = _destino_login(request)
     if request.user.is_authenticated and request.user.is_staff:
         return redirect('agendar_cita_admin')
     if es_cliente(request.user):
-        return redirect('agendar_cita')
+        return redirect(destino or 'agendar_cita')
 
     if request.method == 'POST':
         form = AutenticacionClienteForm(request.POST)
@@ -1010,11 +1216,11 @@ def login_cliente(request):
             if user is not None:
                 login(request, user)
                 messages.success(request, 'Sesión iniciada correctamente.')
-                return redirect('agendar_cita')
+                return redirect(destino or 'agendar_cita')
             messages.error(request, 'Nombre o contraseña incorrectos.')
     else:
         form = AutenticacionClienteForm()
-    return render(request, 'login_cliente.html', {'form': form})
+    return render(request, 'login_cliente.html', {'form': form, 'next': destino})
 
 def registro_cliente(request):
     return redirect('login_cliente')

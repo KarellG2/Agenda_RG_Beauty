@@ -1,5 +1,8 @@
+from decimal import Decimal, ROUND_HALF_UP
+
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 
 # TABLA CLIENTE
@@ -155,6 +158,9 @@ class PagoAbono(models.Model):
     id_abono = models.AutoField(primary_key=True)
     valor = models.DecimalField(max_digits=10, decimal_places=2)
     fecha = models.DateField()
+    pago_mercado_pago = models.CharField(max_length=32, null=True, blank=True, unique=True)
+    simulado = models.BooleanField(default=False)
+    saldo_pagado = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0'))
 
     class Meta:
         db_table = 'pago_abono'
@@ -166,6 +172,10 @@ class PagoAbono(models.Model):
 # TABLA RESERVA
 
 class Reserva(models.Model):
+
+    class ModalidadPago(models.TextChoices):
+        ABONO = 'abono', 'Abonar el 20 %'
+        TOTAL = 'total', 'Pagar el total'
 
     ESTADOS = [
         ('confirmado', 'Confirmado'),
@@ -212,6 +222,11 @@ class Reserva(models.Model):
         blank=True,
         related_name='reserva'
     )
+    modalidad_pago = models.CharField(max_length=10, choices=ModalidadPago.choices, blank=True)
+    precio_acordado = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    referencia_mercado_pago = models.UUIDField(null=True, blank=True, unique=True)
+    enlace_mercado_pago = models.URLField(max_length=500, blank=True)
+    importe_mercado_pago = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     etiquetas = models.ManyToManyField(
         Etiqueta,
         related_name='reservas',
@@ -220,6 +235,61 @@ class Reserva(models.Model):
 
     class Meta:
         db_table = 'reserva'
+
+    @property
+    def precio_cita(self):
+        if self.precio_acordado is not None:
+            return self.precio_acordado
+        return self.id_personal_servicio.precio
+
+    @property
+    def importe_abono(self):
+        return (self.precio_cita * Decimal('0.20')).quantize(
+            Decimal('0.01'), rounding=ROUND_HALF_UP,
+        )
+
+    @property
+    def importe_pago_solicitado(self):
+        if self.importe_mercado_pago is not None:
+            return self.importe_mercado_pago
+        return self.precio_cita if self.modalidad_pago == self.ModalidadPago.TOTAL else self.importe_abono
+
+    @property
+    def monto_abono(self):
+        if self.id_abono_id:
+            return self.id_abono.valor
+        return self.importe_abono
+
+    @property
+    def saldo_restante(self):
+        if self.id_abono_id and self.modalidad_pago == self.ModalidadPago.TOTAL:
+            return Decimal('0')
+        if self.id_abono_id and self.precio_acordado is None:
+            return self.monto_abono * 4
+        saldo_pagado = self.id_abono.saldo_pagado if self.id_abono_id else Decimal('0')
+        return self.precio_cita - self.monto_abono - saldo_pagado
+
+    @property
+    def puede_pagar_saldo(self):
+        return (
+            self.id_abono_id
+            and self.id_abono.simulado
+            and self.modalidad_pago == self.ModalidadPago.ABONO
+            and self.saldo_restante > 0
+        )
+
+    @property
+    def estado_cliente(self):
+        if self.estado == 'cancelado':
+            return 'Cancelada'
+        if not self.id_abono_id:
+            return 'Pendiente'
+        return 'Confirmada'
+
+    @property
+    def gestionable_por_cliente(self):
+        ahora = timezone.localtime()
+        return self.estado != 'cancelado' and (self.fecha, self.hora) > (ahora.date(), ahora.time())
 
     def __str__(self):
         return f"Reserva {self.id_reserva}"

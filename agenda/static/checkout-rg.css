@@ -1,0 +1,232 @@
+.pago-encabezado {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 28px;
+}
+
+.pago-encabezado p {
+    margin: 0;
+    color: var(--muted);
+    font-family: "Segoe UI", sans-serif;
+}
+
+.pago-icono {
+    display: grid;
+    place-items: center;
+    flex: 0 0 58px;
+    height: 58px;
+    border-radius: 17px;
+    background: var(--button-soft);
+    color: var(--dark);
+}
+
+.pago-icono i {
+    position: relative;
+    width: 26px;
+    height: 24px;
+    border: 2px solid currentColor;
+    border-radius: 5px;
+}
+
+.pago-icono i::before {
+    position: absolute;
+    inset: 6px 0 auto;
+    border-top: 2px solid currentColor;
+    content: '';
+}
+
+.pago-icono i::after {
+    position: absolute;
+    top: -5px;
+    left: 5px;
+    width: 2px;
+    height: 7px;
+    border-radius: 2px;
+    background: currentColor;
+    box-shadow: 10px 0 currentColor;
+    content: '';
+}
+
+.pago-cita-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 2.1fr) minmax(270px, 1fr);
+    align-items: start;
+    gap: 22px;
+}
+
+.pago-cita-grid > .cliente-panel {
+    min-width: 0;
+    background: #fffafc;
+    font-family: "Segoe UI", sans-serif;
+    border-radius: 18px;
+    box-shadow: 0 14px 32px rgba(66, 45, 54, 0.08);
+}
+
+.pago-selector {
+    display: grid;
+    gap: 10px;
+    margin-bottom: 22px;
+}
+
+.pago-selector label,
+.pago-opciones legend {
+    font: 700 1.05rem "Segoe UI", sans-serif;
+    color: var(--ink);
+}
+
+.pago-selector select {
+    min-height: 48px;
+    background-color: var(--soft);
+    border-color: var(--line);
+    color: var(--ink);
+}
+
+.pago-selector button {
+    justify-self: start;
+}
+
+#pago-cita-form {
+    display: grid;
+    gap: 22px;
+    padding-top: 22px;
+    border-top: 1px solid var(--line);
+}
+
+.pago-opciones {
+    min-width: 0;
+}
+
+.pago-opciones legend {
+    float: none;
+    margin-bottom: 12px;
+}
+
+.pago-tarjetas {
+    display: grid;
+    gap: 10px;
+}
+
+.pago-importes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.pago-metodos {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.pago-tarjetas label {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-height: 58px;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    cursor: pointer;
+    font-size: 0.9rem;
+    background: #fff;
+}
+
+.pago-importes label {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 5px;
+    min-height: 104px;
+}
+
+.pago-tarjetas label:has(input:checked) {
+    border-color: var(--button);
+    background: var(--soft);
+}
+
+.pago-tarjetas label:focus-within {
+    outline: 2px solid var(--button);
+    outline-offset: 2px;
+}
+
+.pago-tarjetas input {
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+    accent-color: var(--button);
+}
+
+.pago-tarjetas small {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted);
+}
+
+.pago-monto {
+    grid-column: 2;
+    justify-self: start;
+    padding: 5px 9px;
+    border-radius: 20px;
+    background: var(--button-soft);
+    white-space: nowrap;
+}
+
+.pago-acciones {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.pago-resumen h2 {
+    margin-bottom: 16px;
+    font-size: 1.35rem;
+}
+
+.pago-cita-grid > .pago-resumen {
+    background: var(--dark);
+    border-color: var(--dark);
+    color: #fffafc;
+}
+
+.pago-resumen dl {
+    margin: 0;
+}
+
+.pago-resumen dl > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    padding: 12px;
+}
+
+.pago-resumen dd {
+    margin: 0;
+    font-weight: 700;
+    text-align: end;
+}
+
+.pago-resumen-total {
+    margin-top: 8px;
+    background: var(--button);
+    color: #fffafc;
+    border-radius: 10px;
+}
+
+.pago-resumen-total dd {
+    font-size: 1.2rem;
+}
+
+@media (max-width: 900px) {
+    .pago-cita-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 560px) {
+    .pago-importes,
+    .pago-metodos {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+

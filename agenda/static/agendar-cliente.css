@@ -13,6 +13,20 @@
     gap: 18px 22px;
 }
 
+.reserva-form.reserva-edicion {
+    align-items: start;
+}
+
+.reserva-edicion > .campo-formulario {
+    align-self: start;
+}
+
+.reserva-edicion .reserva-form-actions > .btn-outline {
+    display: inline-flex;
+    align-items: center;
+    min-height: 48px;
+}
+
 .reserva-form .campo-formulario {
     min-width: 0;
     margin: 0;

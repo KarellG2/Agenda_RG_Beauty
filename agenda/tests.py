@@ -1,8 +1,11 @@
+import hashlib
+import hmac
 from datetime import date, datetime, timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -731,7 +734,7 @@ class ReservaCrudTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'value="2027-01-15"')
 
-    def test_editar_reserva_guarda_cambios_y_etiquetas(self):
+    def test_cliente_reagenda_sin_cambiar_las_etiquetas(self):
         etiqueta_nueva = Etiqueta.objects.create(nombre='Reagendada')
         response = self.client.post(
             reverse('reserva_editar', args=[self.reserva.pk]),
@@ -745,11 +748,11 @@ class ReservaCrudTests(TestCase):
 
         self.assertRedirects(
             response,
-            reverse('reserva_detalle', args=[self.reserva.pk]),
+            reverse('ver_citas_cliente'),
         )
         self.reserva.refresh_from_db()
         self.assertEqual(self.reserva.fecha.isoformat(), '2027-01-16')
-        self.assertEqual(list(self.reserva.etiquetas.all()), [etiqueta_nueva])
+        self.assertEqual(list(self.reserva.etiquetas.all()), [self.etiqueta])
         self.assertEqual(self.reserva.id_cliente, self.cliente)
 
     def test_editar_reserva_rechaza_horario_ocupado(self):
@@ -775,17 +778,127 @@ class ReservaCrudTests(TestCase):
         self.reserva.refresh_from_db()
         self.assertEqual(self.reserva.hora.strftime('%H:%M'), '10:00')
 
-    def test_eliminar_reserva_pide_confirmacion_y_usa_post(self):
+    def test_reagendar_muestra_el_horario_cuando_se_cancela_la_cita_que_lo_ocupa(self):
+        ocupada = Reserva.objects.create(
+            id_cliente=self.cliente,
+            id_personal=self.personal,
+            id_personal_servicio=self.asignacion,
+            fecha=self.reserva.fecha,
+            hora='11:00',
+            estado='confirmado',
+        )
+        editar = reverse('reserva_editar', args=[self.reserva.pk])
+        fecha = {'horarios': '2027-01-15'}
+        formulario = self.client.get(editar)
+        self.assertNotContains(formulario, 'value="11:00"')
+        horarios = dict(self.client.get(editar, fecha).json()['horarios'])
+        self.assertIn('10:00', horarios)
+        self.assertNotIn('11:00', horarios)
+
+        self.client.post(reverse('reserva_eliminar', args=[ocupada.pk]))
+        horarios = dict(self.client.get(editar, fecha).json()['horarios'])
+        self.assertIn('11:00', horarios)
+        response = self.client.post(editar, {'fecha': fecha['horarios'], 'hora': '11:00'})
+        self.assertRedirects(response, reverse('ver_citas_cliente'))
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.hora.strftime('%H:%M'), '11:00')
+
+    def test_cancelar_reserva_pendiente_pide_confirmacion_y_conserva_el_historial(self):
         url = reverse('reserva_eliminar', args=[self.reserva.pk])
         confirmacion = self.client.get(url)
 
         self.assertEqual(confirmacion.status_code, 200)
-        self.assertTrue(Reserva.objects.filter(pk=self.reserva.pk).exists())
-        eliminacion = self.client.post(url)
-        self.assertRedirects(eliminacion, reverse('ver_citas_cliente'))
-        self.assertFalse(Reserva.objects.filter(pk=self.reserva.pk).exists())
+        self.assertContains(confirmacion, '¿Estás seguro de que quieres cancelar tu cita?')
+        self.assertNotContains(confirmacion, 'reembolso')
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.estado, 'pendiente')
+        cancelacion = self.client.post(url, follow=True)
+        self.assertRedirects(cancelacion, reverse('ver_citas_cliente'))
+        self.assertContains(cancelacion, 'Tu cita ha sido cancelada.')
+        self.assertNotContains(cancelacion, 'reembolso')
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.estado, 'cancelado')
+
+    def test_abono_simulado_confirma_y_permite_reagendar_y_cancelar(self):
+        pagar = reverse('pagar_cita_cliente')
+        response = self.client.post(pagar, {
+            'cita': self.reserva.pk,
+            'modalidad': 'abono',
+        }, follow=True)
+        self.assertContains(response, 'Tu cita ha sido confirmada.')
+        self.reserva.refresh_from_db()
+        self.assertTrue(self.reserva.id_abono.simulado)
+        self.assertEqual(self.reserva.monto_abono, 3600)
+        self.assertEqual(self.reserva.saldo_restante, 14400)
+        self.assertEqual(self.reserva.estado, 'confirmado')
+
+        self.client.force_login(self.cliente.usuario)
+        abono_id = self.reserva.id_abono_id
+
+        response = self.client.post(reverse('reserva_editar', args=[self.reserva.pk]), {
+            'fecha': self.reserva.fecha.isoformat(),
+            'hora': '14:00',
+        }, follow=True)
+        self.assertContains(response, 'Tu cita ha sido reagendada.')
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.estado, 'confirmado')
+        self.assertEqual(self.reserva.id_abono_id, abono_id)
+
+        cancelar = reverse('reserva_eliminar', args=[self.reserva.pk])
+        self.assertNotContains(self.client.get(cancelar), 'reembolso')
+        response = self.client.post(cancelar, follow=True)
+        self.assertContains(response, 'Tu cita ha sido cancelada.')
+        self.assertNotContains(response, 'reembolso')
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.estado, 'cancelado')
+        self.assertEqual(self.reserva.id_abono_id, abono_id)
+        self.client.post(pagar, {'cita': self.reserva.pk, 'modalidad': 'total'})
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.estado, 'cancelado')
+        self.assertEqual(self.reserva.modalidad_pago, 'abono')
+
+    def test_cliente_puede_pagar_el_saldo_una_vez_despues_de_abonar(self):
+        pagar = reverse('pagar_cita_cliente')
+        response = self.client.post(pagar, {'cita': self.reserva.pk, 'modalidad': 'abono'}, follow=True)
+        self.assertContains(response, 'Pagar saldo')
+
+        response = self.client.get(pagar, {'cita': self.reserva.pk})
+        self.assertContains(response, 'Completar pago')
+        self.assertContains(response, 'value="saldo"')
+        self.assertNotContains(response, 'Abonar el 20 %')
+
+        datos = {'cita': self.reserva.pk, 'modalidad': 'saldo'}
+        response = self.client.post(pagar, datos, follow=True)
+        self.assertContains(response, 'El saldo de tu cita quedó pagado.')
+        self.assertNotContains(response, 'Pagar saldo')
+        self.client.post(pagar, datos)
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.estado, 'confirmado')
+        self.assertEqual(self.reserva.id_abono.valor, 3600)
+        self.assertEqual(self.reserva.id_abono.saldo_pagado, 14400)
+        self.assertEqual(self.reserva.saldo_restante, 0)
+
+    def test_pago_total_confirma_la_cita_y_deja_saldo_cero(self):
+        pagar = reverse('pagar_cita_cliente')
+        response = self.client.get(pagar, {'cita': self.reserva.pk})
+        self.assertContains(response, 'Abonar el 20 %')
+        self.assertContains(response, 'Pagar el total')
+        response = self.client.post(pagar, {'cita': self.reserva.pk, 'modalidad': 'total'})
+        self.assertRedirects(response, reverse('ver_citas_cliente'))
+
+        self.asignacion.precio = 20000
+        self.asignacion.save(update_fields=['precio'])
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.estado, 'confirmado')
+        self.assertEqual(self.reserva.id_abono.valor, 18000)
+        self.assertEqual(self.reserva.saldo_restante, 0)
+
+        self.client.force_login(self.cliente.usuario)
+        self.assertContains(self.client.get(pagar), 'No tienes citas disponibles para pagar.')
 
     def test_cliente_no_accede_a_reserva_ajena(self):
+        enlace_pago = reverse('reserva_confirmar_cliente', args=[self.reserva.pk])
+        self.assertContains(self.client.get(enlace_pago), 'Manicure CRUD')
         otro_usuario = get_user_model().objects.create_user(
             username='otro-cliente',
             password='test-password',
@@ -804,6 +917,70 @@ class ReservaCrudTests(TestCase):
                     reverse(ruta, args=[self.reserva.pk]),
                 )
                 self.assertEqual(response.status_code, 403)
+
+        pagar = reverse('pagar_cita_cliente')
+        self.assertNotContains(self.client.get(pagar), 'Manicure CRUD')
+        self.assertEqual(self.client.get(enlace_pago).status_code, 404)
+        self.assertEqual(self.client.get(pagar, {'cita': self.reserva.pk}).status_code, 404)
+        response = self.client.post(pagar, {'cita': self.reserva.pk, 'modalidad': 'total'})
+        self.assertEqual(response.status_code, 404)
+        horarios = self.client.get(
+            reverse('reserva_editar', args=[self.reserva.pk]), {'horarios': '2027-01-15'},
+        )
+        self.assertEqual(horarios.status_code, 403)
+
+    @override_settings(
+        MERCADO_PAGO_ACTIVO=True,
+        MERCADO_PAGO_ACCESS_TOKEN='token-de-prueba',
+        MERCADO_PAGO_WEBHOOK_SECRET='firma-de-prueba',
+        MERCADO_PAGO_PUBLIC_URL='https://rg-beauty.example',
+    )
+    @patch('agenda.mercado_pago._api')
+    def test_abono_mercado_pago_se_verifica_solo_con_notificacion_aprobada(self, api):
+        enlace = 'https://www.mercadopago.cl/checkout/v1/redirect?pref_id=123'
+        api.return_value = {'init_point': enlace}
+        response = self.client.post(reverse('pagar_cita_cliente'), {
+            'cita': self.reserva.pk,
+            'modalidad': 'abono',
+        })
+        self.assertRedirects(response, enlace, fetch_redirect_response=False)
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.estado, 'pendiente')
+        self.assertEqual(self.reserva.importe_mercado_pago, 3600)
+        self.assertEqual(api.call_args.args[1]['items'][0]['unit_price'], 3600)
+
+        webhook = reverse('mercado_pago_webhook') + '?data.id=1234'
+        api.reset_mock()
+        self.assertEqual(self.client.post(webhook).status_code, 403)
+        api.assert_not_called()
+        marca = '1780000000000'
+        firma = hmac.new(
+            b'firma-de-prueba', f'id:1234;request-id:prueba;ts:{marca};'.encode(), hashlib.sha256,
+        ).hexdigest()
+        encabezados = {'x-request-id': 'prueba', 'x-signature': f'ts={marca},v1={firma}'}
+        api.return_value = {
+            'id': 1234,
+            'status': 'pending',
+            'currency_id': 'CLP',
+            'external_reference': str(self.reserva.referencia_mercado_pago),
+            'transaction_amount': 3600,
+        }
+        self.assertEqual(self.client.post(webhook, headers=encabezados).status_code, 200)
+        api.return_value.update(status='approved', transaction_amount=100)
+        self.assertEqual(self.client.post(webhook, headers=encabezados).status_code, 200)
+        self.reserva.refresh_from_db()
+        self.assertIsNone(self.reserva.id_abono_id)
+
+        api.return_value['transaction_amount'] = 3600
+        self.assertEqual(self.client.post(webhook, headers=encabezados).status_code, 200)
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.estado, 'confirmado')
+        self.assertEqual(self.reserva.id_abono.pago_mercado_pago, '1234')
+        self.assertEqual(self.reserva.saldo_restante, 14400)
+        abono_id = self.reserva.id_abono_id
+        self.assertEqual(self.client.post(webhook, headers=encabezados).status_code, 200)
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.id_abono_id, abono_id)
 
 
 class AdminLiveDataTests(TestCase):
@@ -858,7 +1035,7 @@ class AdminLiveDataTests(TestCase):
         self.assertNotContains(response, '4,5 h')
 
     def test_admin_agenda_muestra_citas_y_servicios_reales(self):
-        response = self.client.get(reverse('agendar_cita_admin'))
+        response = self.client.get(reverse('agendar_cita_admin'), {'fecha': self.reserva.fecha.isoformat()})
 
         self.assertContains(response, 'Cliente real')
         self.assertContains(response, 'Servicio real')
@@ -874,7 +1051,15 @@ class AdminLiveDataTests(TestCase):
 
         self.assertNotContains(response, 'Registrar una cita manualmente')
         self.assertNotContains(response, 'Nombre del cliente')
-        self.assertContains(response, 'Cliente real')
+        self.assertNotContains(response, 'Cliente real')
+        self.assertContains(response, 'Aplica un filtro para ver las citas.')
+
+    def test_agenda_oculta_citas_cuando_los_filtros_estan_vacios(self):
+        url = reverse('agendar_cita_admin')
+        for vista in ('diaria', 'semanal'):
+            with self.subTest(vista=vista):
+                response = self.client.get(url, {'vista': vista, 'fecha': '', 'cliente': ' '})
+                self.assertEqual(list(response.context['reservas']), [])
 
     def test_disponibilidad_semanal_muestra_la_semana_actual_al_filtrar_otra_fecha(self):
         hoy = timezone.localdate()
@@ -1145,7 +1330,7 @@ class AdminLoginRedirectTests(TestCase):
         )
         self.client.force_login(usuario)
 
-        response = self.client.get(reverse('agendar_cita_admin'))
+        response = self.client.get(reverse('agendar_cita_admin'), {'fecha': timezone.localdate().isoformat()})
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Cliente propio')
@@ -1388,6 +1573,29 @@ class ClienteAccountTests(TestCase):
         })
 
         self.assertContains(response, 'Nombre o contraseña incorrectos.')
+
+    def test_login_retorna_al_enlace_privado_y_descarta_destinos_externos(self):
+        self.reservar()
+        self.client.logout()
+        login_url = reverse('login_cliente')
+        pago_url = reverse('reserva_confirmar_cliente', args=[Reserva.objects.get().pk])
+        response = self.client.get(pago_url, follow=True)
+        self.assertContains(response, f'name="next" value="{pago_url}"')
+
+        datos = {'nombre': 'Cliente de prueba', 'password': '+56912345678'}
+        response = self.client.post(login_url, {**datos, 'next': pago_url})
+        self.assertRedirects(response, pago_url)
+        self.client.logout()
+        response = self.client.post(login_url, {**datos, 'next': '//example.com'})
+        self.assertRedirects(response, reverse('agendar_cita'))
+
+    def test_cerrar_sesion_solo_por_post(self):
+        self.reservar()
+        logout_url = reverse('logout')
+        self.assertEqual(self.client.get(logout_url).status_code, 405)
+        self.assertIn('_auth_user_id', self.client.session)
+        self.assertRedirects(self.client.post(logout_url), reverse('home'))
+        self.assertNotIn('_auth_user_id', self.client.session)
 
     def test_crear_cuenta_manual_redirige_al_login(self):
         response = self.client.get(reverse('registro_cliente'))

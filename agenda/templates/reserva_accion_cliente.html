@@ -1,0 +1,25 @@
+{% extends "base_template.html" %}
+{% load static %}
+
+{% block title %}Cancelar cita | RG Beauty{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{% static 'agendar-cliente.css' %}">{% endblock %}
+
+{% block content %}
+<div class="cliente-page agenda-cliente">
+    <section class="cliente-panel reserva-panel" aria-labelledby="accion-cita-titulo">
+        <h1 id="accion-cita-titulo">¿Estás seguro de que quieres cancelar tu cita?</h1>
+        <p>{{ reserva.id_personal_servicio.id_servicio.nombre_s }} con {{ reserva.id_personal.nombre }}, el {{ reserva.fecha|date:"d/m/Y" }} a las {{ reserva.hora|time:"H:i" }}.</p>
+        <p>Al cancelar, liberarás este horario.</p>
+        {% if reserva.id_abono_id and not reserva.id_abono.simulado %}
+            <p>Si cancelas, el equipo gestionará el reembolso de tu pago en 2 a 3 días.</p>
+        {% endif %}
+        <div class="reserva-form-actions">
+            <form method="post">
+                {% csrf_token %}
+                <button type="submit" class="danger-btn">Sí, cancelar mi cita</button>
+            </form>
+            <a class="btn-outline" href="{% url 'ver_citas_cliente' %}">Mantener mi cita</a>
+        </div>
+    </section>
+</div>
+{% endblock %}

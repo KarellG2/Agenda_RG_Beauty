@@ -21,12 +21,27 @@
             <dt>Profesional</dt><dd>{{ reserva.id_personal.nombre }}</dd>
             <dt>Fecha</dt><dd>{{ reserva.fecha|date:"d/m/Y" }}</dd>
             <dt>Hora</dt><dd>{{ reserva.hora|time:"H:i" }}</dd>
-            <dt>Estado</dt><dd>{{ reserva.get_estado_display }}</dd>
+            <dt>Estado</dt><dd>{% if vista_cliente %}{{ reserva.estado_cliente }}{% else %}{{ reserva.get_estado_display }}{% endif %}</dd>
+            {% if reserva.estado != 'cancelado' %}
+                <dt>Pago</dt>
+                <dd>{% if reserva.id_abono_id %}{{ reserva.monto_abono|floatformat:"2g" }} CLP{% if not reserva.id_abono.simulado %} · Verificado{% endif %}{% else %}{{ reserva.importe_pago_solicitado|floatformat:"2g" }} CLP · Pendiente de verificación{% endif %}</dd>
+                {% if reserva.id_abono.saldo_pagado %}
+                    <dt>Pago del saldo</dt><dd>{{ reserva.id_abono.saldo_pagado|floatformat:"2g" }} CLP</dd>
+                {% endif %}
+                <dt>Saldo restante</dt><dd>{{ reserva.saldo_restante|floatformat:"2g" }} CLP</dd>
+            {% elif reserva.id_abono_id %}
+                <dt>Pago de la cita cancelada</dt>
+                <dd>{{ reserva.monto_abono|floatformat:"2g" }} CLP{% if not reserva.id_abono.simulado and not vista_cliente %} · Revisar reembolso.{% endif %}</dd>
+            {% endif %}
             <dt>Etiquetas</dt>
             <dd>{% for etiqueta in reserva.etiquetas.all %}<span class="appointment-tag" style="--tag-color: {{ etiqueta.color }}">{{ etiqueta.nombre }}</span>{% empty %}Sin etiquetas{% endfor %}</dd>
         </dl>
         <div class="reserva-form-actions">
-            <a class="primary-btn" href="{% url 'reserva_editar' reserva.pk %}">Editar reserva</a>
+            {% if vista_cliente %}
+                {% include "reserva_acciones_cliente.html" %}
+            {% else %}
+                <a class="primary-btn" href="{% url 'reserva_editar' reserva.pk %}">Editar reserva</a>
+            {% endif %}
             {% if user.is_staff %}
                 <a class="btn-outline" href="{% url 'reserva_eliminar' reserva.pk %}">Eliminar reserva</a>
             {% endif %}

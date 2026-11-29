@@ -95,6 +95,9 @@
                         <h3>{{ reserva.id_cliente.nombre_c }}</h3>
                         <p>{{ reserva.id_personal_servicio.id_servicio.nombre_s }} · {{ reserva.id_personal.nombre }}</p>
                         <p>{{ reserva.fecha|date:'d-m-Y' }} · {{ reserva.hora|time:'H:i' }} · {{ reserva.id_cliente.telefono }} · {{ reserva.id_cliente.correo }}</p>
+                        {% if user.is_staff and reserva.estado == 'cancelado' and reserva.id_abono_id and not reserva.id_abono.simulado %}
+                            <p>Cita cancelada con pago. Revisar reembolso.</p>
+                        {% endif %}
                         {% if reserva.etiquetas.exists %}
                             <p class="appointment-tags">
                                 {% for etiqueta in reserva.etiquetas.all %}
@@ -114,7 +117,11 @@
                 </article>
             {% empty %}
                 <div class="filters-empty">
-                    <p>No hay citas para estos filtros. Prueba otra fecha o quita algún filtro.</p>
+                    {% if filtros_activos %}
+                        <p>No hay citas para estos filtros. Prueba otra fecha o quita algún filtro.</p>
+                    {% else %}
+                        <p>Aplica un filtro para ver las citas.</p>
+                    {% endif %}
                 </div>
             {% endfor %}
         </div>

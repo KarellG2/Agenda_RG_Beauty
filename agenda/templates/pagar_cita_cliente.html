@@ -1,0 +1,110 @@
+{% extends "base_template.html" %}
+{% load static %}
+
+{% block title %}Confirmar y pagar cita | RG Beauty{% endblock %}
+{% block page_styles %}
+<link rel="stylesheet" href="{% static 'agendar-cliente.css' %}">
+<link rel="stylesheet" href="{% static 'checkout-rg.css' %}">
+<script src="{% static 'pagar-cita.js' %}" defer></script>
+{% endblock %}
+
+{% block content %}
+<div class="cliente-page agenda-cliente pago-cita">
+    <header class="cliente-page-heading pago-encabezado">
+        <span class="pago-icono" aria-hidden="true"><i></i></span>
+        <div>
+            <h1>Confirmar y pagar cita</h1>
+            <p>Selecciona tu cita y elige cuánto quieres pagar.</p>
+        </div>
+    </header>
+
+    <div class="pago-cita-grid">
+        <section class="cliente-panel pago-cita-panel" aria-label="Opciones de pago">
+            {% if citas %}
+                <form method="get" action="{% url 'pagar_cita_cliente' %}" class="pago-selector">
+                    <label for="cita-pago">Cita seleccionada</label>
+                    <select name="cita" id="cita-pago" class="form-control" required>
+                        <option value="">Elige una cita</option>
+                        {% for cita in citas %}
+                            <option value="{{ cita.pk }}"{% if cita.pk == reserva.pk %} selected{% endif %}>
+                                {{ cita.id_personal_servicio.id_servicio.nombre_s }} · {{ cita.fecha|date:"d/m/Y" }} a las {{ cita.hora|time:"H:i" }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                    <button type="submit" class="btn-outline">Ver opciones de pago</button>
+                </form>
+                {% if reserva %}
+                    {% if reserva.enlace_mercado_pago %}
+                        <p>Confirmación de Mercado Pago pendiente.</p>
+                        {% if pago_en_linea %}
+                            <a class="primary-btn" href="{{ reserva.enlace_mercado_pago }}">Continuar en Mercado Pago</a>
+                        {% endif %}
+                    {% else %}
+                        <form id="pago-cita-form" method="post" action="{% url 'pagar_cita_cliente' %}">
+                            {% csrf_token %}
+                            <input type="hidden" name="cita" value="{{ reserva.pk }}">
+                            {% if reserva.puede_pagar_saldo %}
+                                <input type="hidden" name="modalidad" value="saldo">
+                                <div>
+                                    <h2>Completar pago</h2>
+                                    <p>Ya abonaste {{ reserva.monto_abono|floatformat:"2g" }} CLP.</p>
+                                </div>
+                            {% else %}
+                            <fieldset class="pago-opciones">
+                                <legend>¿Cuánto quieres pagar?</legend>
+                                <div class="pago-tarjetas pago-importes">
+                                    <label>
+                                        <input type="radio" name="modalidad" value="abono" data-importe="{{ reserva.importe_abono|floatformat:'2g' }} CLP" required{% if reserva.modalidad_pago != 'total' %} checked{% endif %}>
+                                        <span><strong>Abonar el 20 %</strong><small>Confirma la cita con un abono</small></span>
+                                        <b class="pago-monto">{{ reserva.importe_abono|floatformat:"2g" }} CLP</b>
+                                    </label>
+                                    <label>
+                                        <input type="radio" name="modalidad" value="total" data-importe="{{ reserva.precio_cita|floatformat:'2g' }} CLP" required{% if reserva.modalidad_pago == 'total' %} checked{% endif %}>
+                                        <span><strong>Pagar el total</strong><small>Sin saldo restante</small></span>
+                                        <b class="pago-monto">{{ reserva.precio_cita|floatformat:"2g" }} CLP</b>
+                                    </label>
+                                </div>
+                            </fieldset>
+                            {% endif %}
+                            {% if pago_en_linea and not reserva.puede_pagar_saldo %}
+                                <p>La cita se confirma cuando Mercado Pago aprueba el pago.</p>
+                            {% else %}
+                                <fieldset class="pago-opciones">
+                                    <legend>Elige un medio de pago</legend>
+                                    <div class="pago-tarjetas pago-metodos">
+                                        <label><input type="radio" name="medio_simulado" value="tarjeta" checked> Tarjeta de crédito o débito</label>
+                                        <label><input type="radio" name="medio_simulado" value="billetera"> Billetera digital</label>
+                                        <label><input type="radio" name="medio_simulado" value="transferencia"> Transferencia bancaria</label>
+                                    </div>
+                                </fieldset>
+                            {% endif %}
+                            <div class="pago-acciones">
+                                <a class="btn-outline" href="{% url 'ver_citas_cliente' %}">Volver a mis citas</a>
+                                <button type="submit" class="primary-btn">{% if reserva.puede_pagar_saldo %}Pagar saldo{% elif pago_en_linea %}Ir a Mercado Pago{% else %}Confirmar cita{% endif %}</button>
+                            </div>
+                        </form>
+                    {% endif %}
+                {% endif %}
+            {% else %}
+                <p>No tienes citas disponibles para pagar.</p>
+            {% endif %}
+            {% if not reserva or reserva.enlace_mercado_pago %}
+                <a class="btn-outline" href="{% url 'ver_citas_cliente' %}">Volver a mis citas</a>
+            {% endif %}
+        </section>
+
+        {% if reserva %}
+            <aside class="cliente-panel pago-resumen" aria-labelledby="pago-resumen-titulo">
+                <h2 id="pago-resumen-titulo">Resumen de pago</h2>
+                <dl>
+                    <div><dt>Total de la cita</dt><dd>{{ reserva.precio_cita|floatformat:"2g" }} CLP</dd></div>
+                    <div class="pago-resumen-total">
+                        <dt>A pagar ahora</dt>
+                        <dd id="importe-actual" aria-live="polite">{% if reserva.puede_pagar_saldo %}{{ reserva.saldo_restante|floatformat:"2g" }}{% else %}{{ reserva.importe_pago_solicitado|floatformat:"2g" }}{% endif %} CLP</dd>
+                    </div>
+                </dl>
+            </aside>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

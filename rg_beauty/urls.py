@@ -25,6 +25,8 @@ urlpatterns = [
     path('landing_cliente/', views.landing_cliente, name='landing_cliente'),
     path('agendar_cita/', views.agendar_cita, name='agendar_cita'),
     path('ver_citas_cliente/', views.ver_citas_cliente, name='ver_citas_cliente'),
+    path('mis-citas/pagar/', views.pagar_cita_cliente, name='pagar_cita_cliente'),
+    path('pagos/mercado-pago/webhook/', views.mercado_pago_webhook, name='mercado_pago_webhook'),
 
     # VISTA ADMIN
     path('editar_cliente/<int:pk>/', views.editar_cliente, name='editar_cliente'),
@@ -35,6 +37,7 @@ urlpatterns = [
     # RESERVAS
     path('reservas/<int:pk>/', views.reserva_detalle, name='reserva_detalle'),
     path('reservas/<int:pk>/editar/', views.reserva_editar, name='reserva_editar'),
+    path('reservas/<int:pk>/confirmar/', views.pagar_cita_cliente, name='reserva_confirmar_cliente'),
     path('reservas/<int:pk>/eliminar/', views.reserva_eliminar, name='reserva_eliminar'),
 
     # PROFESIONALES

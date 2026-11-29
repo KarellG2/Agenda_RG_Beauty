@@ -12,6 +12,7 @@
         <p class="cliente-eyebrow">Tus momentos</p>
         <h1>Mis citas</h1>
         <p>Consulta aquí el resumen de tus reservas.</p>
+        <a class="primary-btn" href="{% url 'pagar_cita_cliente' %}">Confirmar y pagar cita</a>
     </header>
 
     <div class="citas-cliente-grid">
@@ -19,7 +20,7 @@
         <section aria-labelledby="proximas-citas-title">
 
             <h2 id="proximas-citas-title">
-                Próximas citas
+                Tus reservas
             </h2>
 
             <form class="row g-3 align-items-end filters-grid" method="get" style="margin-bottom: 20px;">
@@ -103,15 +104,17 @@
 
                                     <td>
                                         <span class="estado-cita estado-{{ cita.estado }}">
-                                            {{ cita.get_estado_display }}
+                                            {{ cita.estado_cliente }}
                                         </span>
+                                        {% if cita.estado != 'cancelado' %}
+                                            <small class="d-block">Saldo {{ cita.saldo_restante|floatformat:"2g" }} CLP</small>
+                                        {% endif %}
                                     </td>
                                     <td>
 
                                         <div class="d-flex flex-column flex-md-row gap-1 reserva-list-actions">
                                             <a class="btn-outline" href="{% url 'reserva_detalle' cita.pk %}">Detalle</a>
-                                            <a class="btn-outline" href="{% url 'reserva_editar' cita.pk %}">Editar</a>
-                                            <a class="btn-outline" href="{% url 'reserva_eliminar' cita.pk %}">Eliminar</a>
+                                            {% include "reserva_acciones_cliente.html" with reserva=cita %}
                                         </div>
                                     </td>
                                 </tr>
@@ -163,10 +166,6 @@
             {% endif %}
         </section>
 
-        <section aria-labelledby="anteriores-citas-title" class="mt-4">
-            <h2 id="anteriores-citas-title">Anteriores y canceladas</h2>
-            <div class="cliente-panel cita-empty-state">Todavía no hay citas anteriores.</div>
-        </section>
     </div>
 </div>
 {% endblock %}

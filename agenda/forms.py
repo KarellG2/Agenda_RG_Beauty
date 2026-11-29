@@ -20,15 +20,16 @@ HORARIOS_DISPONIBLES = [
 ]
 
 
-def reserva_se_superpone(servicio, fecha, hora, excluir_reserva=None):
+def reserva_se_superpone(servicio, fecha, hora, excluir_reserva=None, reservas_existentes=None):
     inicio_nuevo = datetime.combine(fecha, hora)
     fin_nuevo = inicio_nuevo + timedelta(
         minutes=servicio.duracion_aproximada,
     )
-    reservas_existentes = Reserva.objects.filter(
-        id_personal=servicio.id_personal,
-        fecha=fecha,
-    ).exclude(estado='cancelado').select_related('id_personal_servicio')
+    if reservas_existentes is None:
+        reservas_existentes = Reserva.objects.filter(
+            id_personal=servicio.id_personal,
+            fecha=fecha,
+        ).exclude(estado='cancelado').select_related('id_personal_servicio')
 
     for reserva in reservas_existentes:
         if excluir_reserva and reserva.pk == excluir_reserva.pk:
@@ -466,9 +467,72 @@ class ReservaAdminForm(ReservaForm):
         label='Estado de la reserva',
         widget=forms.Select(attrs={'class': 'form-control'}),
     )
-
     class Meta(ReservaForm.Meta):
         fields = [*ReservaForm.Meta.fields, 'estado']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.estado == 'confirmado' and not self.instance.id_abono_id:
+            self.initial['estado'] = 'pendiente'
+
+    def clean_estado(self):
+        estado = self.cleaned_data['estado']
+        if estado == 'confirmado' and self.instance.enlace_mercado_pago and not self.instance.id_abono_id:
+            raise forms.ValidationError('Mercado Pago todavía no ha confirmado el pago.')
+        return estado
+
+
+class ReagendarReservaForm(forms.ModelForm):
+    hora = ReservaForm.base_fields['hora']
+
+    class Meta(ReservaForm.Meta):
+        fields = ['fecha', 'hora']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['fecha'].widget.attrs['min'] = timezone.localdate().isoformat()
+        self.fields['hora'].help_text = 'La disponibilidad se comprueba al guardar.'
+        if self.instance.hora:
+            self.initial['hora'] = self.instance.hora.strftime('%H:%M')
+        if not self.is_bound:
+            self.fields['hora'].choices = [
+                ('', 'Selecciona una hora'),
+                *horarios_para_reagendar(self.instance, self.instance.fecha),
+            ]
+
+    def clean(self):
+        datos = super().clean()
+        fecha, horario = datos.get('fecha'), datos.get('hora')
+        if not fecha or not horario:
+            return datos
+
+        hora = datetime.strptime(horario, '%H:%M').time()
+        ahora = timezone.localtime()
+        if (fecha, hora) <= (ahora.date(), ahora.time()):
+            self.add_error('fecha', 'Elige una fecha y hora futuras.')
+        elif reserva_se_superpone(
+            self.instance.id_personal_servicio, fecha, hora, excluir_reserva=self.instance,
+        ):
+            self.add_error('hora', 'Ese profesional ya tiene una cita en ese horario.')
+        return datos
+
+
+def horarios_para_reagendar(reserva, fecha):
+    ahora = timezone.localtime()
+    if fecha < ahora.date():
+        return []
+    ocupadas = list(
+        Reserva.objects.filter(id_personal_id=reserva.id_personal_id, fecha=fecha)
+        .exclude(estado='cancelado').exclude(pk=reserva.pk).select_related('id_personal_servicio')
+    )
+    horarios = []
+    for valor, etiqueta in HORARIOS_DISPONIBLES:
+        hora = datetime.strptime(valor, '%H:%M').time()
+        if (fecha, hora) > (ahora.date(), ahora.time()) and not reserva_se_superpone(
+            reserva.id_personal_servicio, fecha, hora, reservas_existentes=ocupadas,
+        ):
+            horarios.append((valor, etiqueta))
+    return horarios
 
 
 class AutenticacionForm(forms.Form):
