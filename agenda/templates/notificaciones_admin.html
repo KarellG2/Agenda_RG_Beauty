@@ -1,40 +1,16 @@
 {% extends "base_template.html" %}
-{% load static %}
-
 {% block title %}Notificaciones | RG Beauty{% endblock %}
-
-{% block page_styles %}
-<link rel="stylesheet" href="{% static 'notificaciones.css' %}">
-{% endblock %}
 
 {% block topbar %}
 {% include "admin_navbar.html" with active_page="notificaciones" %}
 {% endblock %}
 
 {% block content %}
-<div class="admin-section-page notifications-page">
+<div class="admin-section-page">
 
     <section aria-labelledby="notifications-title">
         <h1 class="admin-section-title" id="notifications-title">Notificaciones</h1>
-
-        {% if notificaciones %}
-            <div class="notification-examples">
-                {% for notificacion in notificaciones %}
-                    <article class="admin-card admin-example-card">
-                        <h3>{{ notificacion.tipo }}</h3>
-                        <p><strong>Cliente:</strong> {{ notificacion.id_cliente.nombre_c }}</p>
-                        <p><strong>Servicio:</strong> {{ notificacion.id_reserva.id_personal_servicio.id_servicio.nombre_s }}</p>
-                        <p>{{ notificacion.mensaje }}</p>
-                    </article>
-                {% endfor %}
-            </div>
-        {% else %}
-            <div class="admin-card admin-empty-state" role="status">No hay notificaciones disponibles.</div>
-        {% endif %}
-
-
-        <h2 class="admin-subsection-title reminders-title">Preparar recordatorio · simulación</h2>
-        <div class="admin-card admin-empty-state" role="status">No hay próximas citas para preparar recordatorios.</div>
+        <p class="admin-card admin-empty-state">Las notificaciones se implementarán en el futuro.</p>
     </section>
 </div>
 {% endblock %}

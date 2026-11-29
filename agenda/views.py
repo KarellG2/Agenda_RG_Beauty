@@ -440,6 +440,7 @@ def vista_administracion(request):
 def agendar_cita_admin(request):
     hoy = timezone.localdate()
     fecha_param = request.GET.get('fecha')
+    cliente_busqueda = request.GET.get('cliente', '').strip()
     personal_actual = None
     if es_profesional(request.user):
         personal_actual = get_object_or_404(Personal, usuario=request.user)
@@ -455,13 +456,11 @@ def agendar_cita_admin(request):
     vista = request.GET.get('vista', 'diaria')
     if vista not in {'diaria', 'semanal'}:
         vista = 'diaria'
-    inicio_semana = fecha_seleccionada - timedelta(days=fecha_seleccionada.weekday())
+    inicio_semana = fecha_seleccionada - timedelta(days=fecha_seleccionada.isoweekday() % 7)
     inicio_periodo = inicio_semana if vista == 'semanal' else fecha_seleccionada
     fin_periodo = inicio_periodo + timedelta(days=6 if vista == 'semanal' else 0)
 
-    query = Reserva.objects.filter(
-        fecha__range=(inicio_periodo, fin_periodo),
-    ).select_related(
+    query = Reserva.objects.select_related(
         'id_cliente',
         'id_personal',
         'id_personal_servicio__id_servicio',
@@ -470,13 +469,11 @@ def agendar_cita_admin(request):
     if personal_actual:
         query = query.filter(id_personal=personal_actual)
 
-    cliente_busqueda = request.GET.get('cliente', '').strip()
+    busqueda_sin_fecha = not fecha_param and bool(cliente_busqueda)
+    if not busqueda_sin_fecha:
+        query = query.filter(fecha__range=(inicio_periodo, fin_periodo))
     if cliente_busqueda:
-        query = query.filter(
-            Q(id_cliente__nombre_c__icontains=cliente_busqueda)
-            | Q(id_cliente__telefono__icontains=cliente_busqueda)
-            | Q(id_cliente__correo__icontains=cliente_busqueda)
-        )
+        query = query.filter(id_cliente__nombre_c__icontains=cliente_busqueda)
 
     servicio_filtro = request.GET.get('servicio', '')
     if servicio_filtro.isdigit():
@@ -497,9 +494,12 @@ def agendar_cita_admin(request):
     if personal_actual:
         asignaciones_query = asignaciones_query.filter(id_personal = personal_actual)
     asignaciones = list(asignaciones_query)
+    inicio_disponibilidad = (
+        hoy - timedelta(days=hoy.isoweekday() % 7) if vista == 'semanal' else fecha_seleccionada
+    )
     dias = []
     for offset in range((fin_periodo - inicio_periodo).days + 1):
-        dia = inicio_periodo + timedelta(days=offset)
+        dia = inicio_disponibilidad + timedelta(days=offset)
         reservas_dia_query = Reserva.objects.filter(
             fecha=dia
             ).exclude(
@@ -546,11 +546,11 @@ def agendar_cita_admin(request):
 
     return render(request, 'agendar_cita_admin.html', {
         'reservas': query.order_by('fecha', 'hora', 'id_personal__nombre'),
-        'servicios': servicios,
         'disponibilidad': dias,
-        'fecha_seleccionada': fecha_seleccionada,
+        'fecha_seleccionada': fecha_seleccionada if fecha_param else None,
         'vista': vista,
         'cliente_busqueda': cliente_busqueda,
+        'servicios': servicios,
         'servicio_filtro': servicio_filtro,
         'estado_filtro': estado_filtro,
         'estados': estados,
@@ -916,17 +916,7 @@ def etiqueta_eliminar(request, pk):
 @never_cache
 @requiere_rol(es_admin)
 def notificaciones_admin(request):
-    notificacion = Notificacion.objects.select_related(
-        'id_cliente',
-        'id_reserva__id_personal_servicio__id_servicio',
-    ).order_by('-fecha')
-    paginator = Paginator(notificacion, 10)
-    page_number = request.GET.get('page')
-    page_obj = paginator.get_page(page_number)
-
-    return render(request, 'notificaciones_admin.html', {
-        'notificaciones': page_obj,
-    })
+    return render(request, 'notificaciones_admin.html')
 
 @never_cache
 @requiere_rol(es_admin)
@@ -939,11 +929,6 @@ def auditoria_admin(request):
         'registros_auditoria': page_obj,
     })
 
-
-@never_cache
-@requiere_rol(es_admin)
-def configuracion_admin(request):
-    return render(request, 'configuracion_admin.html')
 
 #MANEJO LOGIN Y LOGOUT 
 

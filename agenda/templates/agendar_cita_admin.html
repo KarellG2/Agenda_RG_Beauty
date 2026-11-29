@@ -54,7 +54,7 @@
         <form class="filters-grid" method="get">
             <input type="hidden" name="vista" value="{{ vista }}">
             <div class="filter-field">
-                <label for="filter-fecha">Fecha</label>
+                <label for="filter-fecha">{% if vista == 'semanal' %}Fecha de la semana{% else %}Fecha{% endif %}</label>
                 <input id="filter-fecha" name="fecha" type="date" value="{{ fecha_seleccionada|date:'Y-m-d' }}">
             </div>
 
@@ -84,7 +84,7 @@
             </div>
             <div class="filter-actions">
                 <button type="submit" class="filter-submit">Aplicar filtros</button>
-                <a href="{% url 'agendar_cita_admin' %}?fecha={{ fecha_seleccionada|date:'Y-m-d' }}&amp;vista={{ vista }}">Limpiar filtros</a>
+                <a href="{% url 'agendar_cita_admin' %}?vista={{ vista }}">Limpiar filtros</a>
             </div>
         </form>
 

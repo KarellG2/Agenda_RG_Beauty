@@ -63,7 +63,6 @@ urlpatterns = [
 
     # AUDITORIA
     path('auditoria_admin/', views.auditoria_admin, name='auditoria_admin'),
-    path('configuracion_admin/', views.configuracion_admin, name='configuracion_admin'),
 
     # ACCESO
     path('acceso_denegado/', views.acceso_denegado, name='acceso_denegado'),

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -12,7 +12,6 @@ from .models import (
     CategoriaServicio,
     Etiqueta,
     Personal,
-    Notificacion,
     Reserva,
     RegistrosAuditoria,
     Rol,
@@ -86,7 +85,7 @@ class ServicioAdminTests(TestCase):
         self.assertContains(response, '¿No aparece el profesional? Crear uno nuevo')
 
     def test_boton_agregar_servicio(self):
-        response = self.client.get(reverse('configuracion_admin'))
+        response = self.client.get(reverse('servicios_admin'))
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(
@@ -864,6 +863,10 @@ class AdminLiveDataTests(TestCase):
         self.assertContains(response, 'Cliente real')
         self.assertContains(response, 'Servicio real')
         self.assertContains(response, 'Profesional real')
+        self.assertContains(response, 'Horarios disponibles')
+        self.assertNotContains(response, 'name="horario"')
+        self.assertContains(response, 'id="filter-servicio"')
+        self.assertContains(response, 'id="filter-estado"')
         self.assertNotContains(response, 'Registrar una cita manualmente')
 
     def test_agenda_admin_no_incluye_formulario_para_crear_clientes(self):
@@ -872,6 +875,85 @@ class AdminLiveDataTests(TestCase):
         self.assertNotContains(response, 'Registrar una cita manualmente')
         self.assertNotContains(response, 'Nombre del cliente')
         self.assertContains(response, 'Cliente real')
+
+    def test_disponibilidad_semanal_muestra_la_semana_actual_al_filtrar_otra_fecha(self):
+        hoy = timezone.localdate()
+        domingo = hoy - timedelta(days=hoy.isoweekday() % 7)
+        fecha_anterior = hoy - timedelta(days=14)
+        self.reserva.fecha = fecha_anterior
+        self.reserva.save(update_fields=['fecha'])
+
+        response = self.client.get(reverse('agendar_cita_admin'), {
+            'vista': 'semanal',
+            'fecha': fecha_anterior.isoformat(),
+        })
+
+        self.assertEqual(
+            [dia['fecha'] for dia in response.context['disponibilidad']],
+            [domingo + timedelta(days=offset) for offset in range(7)],
+        )
+        self.assertEqual(list(response.context['reservas']), [self.reserva])
+
+    def test_agenda_busca_semanas_consecutivas_y_cliente_en_todas_las_fechas(self):
+        self.cliente.nombre_c = 'Jorge'
+        self.cliente.save(update_fields=['nombre_c'])
+        fechas = [
+            date(2026, 11, 29),
+            date(2026, 11, 30),
+            date(2026, 12, 4),
+            date(2026, 12, 6),
+            date(2026, 12, 12),
+            date(2026, 12, 13),
+        ]
+        self.reserva.fecha = fechas[0]
+        self.reserva.save(update_fields=['fecha'])
+        for fecha in fechas[1:]:
+            Reserva.objects.create(
+                id_cliente=self.cliente,
+                id_personal=self.personal,
+                id_personal_servicio=self.reserva.id_personal_servicio,
+                fecha=fecha,
+                hora='09:00',
+                estado='confirmado',
+            )
+        url = reverse('agendar_cita_admin')
+        for filtros, fechas_esperadas in [
+            ({'fecha': '2026-11-29'}, fechas[:3]),
+            ({'fecha': '2026-12-06'}, fechas[3:5]),
+            ({'fecha': '2026-12-09'}, fechas[3:5]),
+            ({'cliente': 'jorge', 'fecha': ''}, fechas),
+        ]:
+            with self.subTest(filtros=filtros):
+                response = self.client.get(url, {'vista': 'semanal', **filtros})
+                self.assertEqual([reserva.fecha for reserva in response.context['reservas']], fechas_esperadas)
+
+    def test_agenda_busca_por_fecha_o_nombre_y_permite_combinarlos(self):
+        self.reserva.fecha -= timedelta(days=30)
+        self.reserva.save(update_fields=['fecha'])
+        url = reverse('agendar_cita_admin')
+
+        for filtros in [
+            {'fecha': self.reserva.fecha.isoformat()},
+            {'cliente': 'cliente real'},
+            {'fecha': self.reserva.fecha.isoformat(), 'cliente': 'Real'},
+            {
+                'cliente': 'Real',
+                'servicio': self.reserva.id_personal_servicio.id_servicio_id,
+                'estado': 'confirmado',
+            },
+        ]:
+            with self.subTest(filtros=filtros):
+                response = self.client.get(url, filtros)
+                self.assertEqual(list(response.context['reservas']), [self.reserva])
+
+        response = self.client.get(url, {
+            'fecha': timezone.localdate().isoformat(),
+            'cliente': 'Real',
+        })
+        self.assertEqual(list(response.context['reservas']), [])
+
+        response = self.client.get(url, {'cliente': 'Real', 'estado': 'cancelado'})
+        self.assertEqual(list(response.context['reservas']), [])
 
     def test_clientes_usa_mismo_formato_de_tarjetas_que_profesionales(self):
         response = self.client.get(reverse('clientes_admin'))
@@ -899,19 +981,11 @@ class AdminLiveDataTests(TestCase):
         self.assertEqual(response.context['tasa_cancelacion'], 100.0)
         self.assertEqual(response.context['citas_hoy'], 1)
 
-    def test_notificaciones_muestran_cliente_y_servicio(self):
-        Notificacion.objects.create(
-            id_cliente=self.cliente,
-            id_reserva=self.reserva,
-            mensaje='Reserva confirmada.',
-            fecha=timezone.now(),
-            tipo='Reserva',
-        )
-
+    def test_notificaciones_muestran_aviso_de_implementacion_futura(self):
         response = self.client.get(reverse('notificaciones_admin'))
 
-        self.assertContains(response, 'Cliente real')
-        self.assertContains(response, 'Servicio real')
+        self.assertContains(response, 'Las notificaciones se implementarán en el futuro.')
+        self.assertNotContains(response, 'configuracion_admin')
 
 
 class AdminLoginRedirectTests(TestCase):
