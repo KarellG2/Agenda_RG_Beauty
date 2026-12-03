@@ -62,6 +62,38 @@
         </div>
     </section>
 
+    <section class="admin-section dashboard-demand" aria-labelledby="dashboard-demand-title">
+        <h2 id="dashboard-demand-title">Análisis de reservas y cancelaciones</h2>
+        <p class="dashboard-demand-note">
+            Histórico de citas registradas. Las cancelaciones se agrupan por el horario agendado, no por el momento de cancelación. Las reservas totales incluyen las canceladas.
+        </p>
+        <div class="dashboard-demand-grid">
+            {% for grafico in graficos_demanda %}
+                <article class="dashboard-demand-card">
+                    <h3>{{ grafico.titulo }}</h3>
+                    {% if grafico.hay_datos %}
+                        <ol class="dashboard-demand-list">
+                            {% for fila in grafico.filas %}
+                                <li class="dashboard-demand-row">
+                                    <span>{{ fila.etiqueta }}</span>
+                                    <div class="dashboard-demand-track" aria-hidden="true">
+                                        <div
+                                            class="dashboard-demand-bar{% if grafico.cancelacion %} is-cancelled{% endif %}"
+                                            style="width: {{ fila.ancho }}%"
+                                        ></div>
+                                    </div>
+                                    <span class="dashboard-demand-value">{{ fila.cantidad }}</span>
+                                </li>
+                            {% endfor %}
+                        </ol>
+                    {% else %}
+                        <p class="dashboard-demand-empty">Todavía no hay datos para este gráfico.</p>
+                    {% endif %}
+                </article>
+            {% endfor %}
+        </div>
+    </section>
+
     <section class="agenda-callout">
         <div class="callout-text">
             <h3>Una agenda, una sola fuente de información</h3>

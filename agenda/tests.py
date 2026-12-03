@@ -1060,6 +1060,21 @@ class AdminLiveDataTests(TestCase):
         self.assertNotContains(response, '68 %')
         self.assertNotContains(response, '4,5 h')
 
+    def test_dashboard_muestra_graficos_de_demanda_y_estado_vacio(self):
+        response = self.client.get(reverse('vista_administracion'))
+        graficos = response.context['graficos_demanda']
+
+        self.assertEqual(len(graficos), 4)
+        self.assertEqual(graficos[0]['filas'][0]['etiqueta'], '09:00')
+        self.assertEqual(graficos[0]['filas'][0]['cantidad'], 1)
+        self.assertTrue(graficos[0]['hay_datos'])
+        self.assertFalse(graficos[1]['hay_datos'])
+        self.assertContains(response, 'Reservas por horario')
+        self.assertContains(response, 'Cancelaciones por día de la semana')
+        self.assertNotContains(response, 'Horario más reservado')
+        self.assertNotContains(response, 'Día con más reservas')
+        self.assertContains(response, 'Todavía no hay datos para este gráfico.')
+
     def test_admin_agenda_muestra_citas_y_servicios_reales(self):
         response = self.client.get(reverse('agendar_cita_admin'), {'fecha': self.reserva.fecha.isoformat()})
 
@@ -1242,6 +1257,10 @@ class AdminLiveDataTests(TestCase):
         self.assertEqual(response.context['canceladas'], 1)
         self.assertEqual(response.context['tasa_cancelacion'], 100.0)
         self.assertEqual(response.context['citas_hoy'], 1)
+        graficos = response.context['graficos_demanda']
+        self.assertTrue(graficos[1]['hay_datos'])
+        self.assertEqual(graficos[1]['filas'][0]['cantidad'], 1)
+        self.assertTrue(graficos[3]['hay_datos'])
 
     def test_notificaciones_muestran_aviso_de_implementacion_futura(self):
         response = self.client.get(reverse('notificaciones_admin'))

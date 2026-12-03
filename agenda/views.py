@@ -14,6 +14,7 @@ from django.contrib.auth import (
 )
 from django.contrib.auth.decorators import user_passes_test
 from django.db.models import Count, F, Max, Min, Q
+from django.db.models.functions import ExtractWeekDay
 from django.db import transaction
 from django.db.models.deletion import ProtectedError
 from django.utils import timezone
@@ -606,6 +607,77 @@ def vista_administracion(request):
         round(canceladas * 100 / total_reservas, 1)
         if total_reservas else 0
     )
+
+    horas = {}
+    for fila in reservas.order_by().values('hora').annotate(
+        total=Count('pk'),
+        cancelaciones=Count('pk', filter=Q(estado='cancelado')),
+    ):
+        if fila['hora'] is None:
+            continue
+        bloque = fila['hora'].strftime('%H:00')
+        datos = horas.setdefault(bloque, [0, 0])
+        datos[0] += fila['total']
+        datos[1] += fila['cancelaciones']
+
+    nombres_dias = (
+        'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo',
+    )
+    dias = {nombre: [0, 0] for nombre in nombres_dias}
+    for fila in reservas.order_by().annotate(
+        dia=ExtractWeekDay('fecha'),
+    ).values('dia').annotate(
+        total=Count('pk'),
+        cancelaciones=Count('pk', filter=Q(estado='cancelado')),
+    ):
+        if fila['dia'] is not None:
+            dias[nombres_dias[(fila['dia'] + 5) % 7]] = [
+                fila['total'],
+                fila['cancelaciones'],
+            ]
+    horas = dict(sorted(horas.items()))
+
+    def serie(datos, indice):
+        maximo_valor = max(
+            (valores[indice] for valores in datos.values()),
+            default=0,
+        )
+        escala = maximo_valor or 1
+        return {
+            'filas': [
+                {
+                    'etiqueta': etiqueta,
+                    'cantidad': valores[indice],
+                    'ancho': valores[indice] * 100 // escala,
+                }
+                for etiqueta, valores in datos.items()
+            ],
+            'hay_datos': bool(maximo_valor),
+        }
+
+    graficos_demanda = [
+        {
+            'titulo': 'Reservas por horario',
+            **serie(horas, 0),
+            'cancelacion': False,
+        },
+        {
+            'titulo': 'Cancelaciones por horario',
+            **serie(horas, 1),
+            'cancelacion': True,
+        },
+        {
+            'titulo': 'Reservas por día de la semana',
+            **serie(dias, 0),
+            'cancelacion': False,
+        },
+        {
+            'titulo': 'Cancelaciones por día de la semana',
+            **serie(dias, 1),
+            'cancelacion': True,
+        },
+    ]
+
     return render(request, 'vista_administracion.html', {
         'citas_hoy': citas_hoy.count(),
         'pendientes': reservas.filter(estado='pendiente').count(),
@@ -629,6 +701,7 @@ def vista_administracion(request):
             else Servicio.objects.count()
         ),
         'tasa_cancelacion': tasa_cancelacion,
+        'graficos_demanda': graficos_demanda,
     })
 
 @never_cache
