@@ -2,7 +2,7 @@
 {% load static %}
 
 {% block title %}RG Beauty - Vista de la dueña{% endblock %}
-{% block page_styles %}<link rel="stylesheet" href="{% static 'dashboard-rg.css' %}?v=2">{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{% static 'dashboard-rg.css' %}?v=3">{% endblock %}
 {% block topbar %}
 {% include "admin_navbar.html" with active_page="dashboard" %}
 {% endblock %}
@@ -95,6 +95,15 @@
                 </a>
             {% endfor %}
         </div>
+        {% if form_abono %}
+            <form method="post" class="rg-payment-settings">
+                {% csrf_token %}
+                {{ form_abono.porcentaje.label_tag }}
+                {{ form_abono.porcentaje }}
+                <button class="btn-outline" type="submit">Guardar porcentaje</button>
+                {{ form_abono.porcentaje.errors }}
+            </form>
+        {% endif %}
     </section>
 
     <details class="admin-section dashboard-demand">

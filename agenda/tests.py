@@ -16,6 +16,7 @@ from .forms import PersonalForm, ReservaClienteForm
 from .models import (
     Cliente,
     CategoriaServicio,
+    ConfiguracionAbono,
     Etiqueta,
     PagoAbono,
     Personal,
@@ -1148,6 +1149,54 @@ class ReservaCrudTests(TestCase):
         self.client.force_login(self.cliente.usuario)
         self.assertContains(self.client.get(pagar), 'No tienes citas disponibles para pagar.')
 
+    def test_abono_configurable_no_cambia_un_pago_registrado(self):
+        url = reverse('vista_administracion')
+        admin = get_user_model().objects.create_user(username='gestora-abonos', is_staff=True)
+        gestion = Client()
+        gestion.force_login(admin)
+        self.assertEqual(self.client.post(url, {'porcentaje': 30}).status_code, 403)
+        self.assertContains(gestion.get(url), 'value="20"')
+        self.assertContains(gestion.post(url, {'porcentaje': 101}), 'El porcentaje debe estar entre 1 y 100.')
+        self.assertEqual(ConfiguracionAbono.porcentaje_actual(), 20)
+        self.assertRedirects(gestion.post(url, {'porcentaje': 30}), url)
+        self.assertTrue(RegistrosAuditoria.objects.filter(accion__contains='del 20 % al 30 %').exists())
+
+        pagar = reverse('pagar_cita_cliente')
+        checkout = reverse('reserva_confirmar_cliente', args=[self.reserva.pk])
+        self.assertContains(self.client.get(checkout), 'Abonar el 30 %')
+        datos = {'cita': self.reserva.pk, 'modalidad': 'abono'}
+        self.assertRedirects(self.client.post(pagar, {**datos, 'porcentaje_abono': '20'}), checkout)
+        self.reserva.refresh_from_db()
+        self.assertIsNone(self.reserva.id_abono_id)
+        self.assertRedirects(
+            self.client.post(pagar, {**datos, 'porcentaje_abono': '30'}), reverse('ver_citas_cliente'),
+        )
+        self.assertRedirects(gestion.post(url, {'porcentaje': 40}), url)
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.porcentaje_abono_acordado, 30)
+        self.assertEqual(self.reserva.monto_abono, 5400)
+        self.assertEqual(self.reserva.saldo_restante, 12600)
+        self.assertRedirects(
+            self.client.post(pagar, {**datos, 'modalidad': 'saldo'}), reverse('ver_citas_cliente'),
+        )
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.saldo_restante, 0)
+
+    def test_abono_del_cien_por_ciento_muestra_solo_pago_completo(self):
+        ConfiguracionAbono.objects.create(porcentaje=100)
+        url = reverse('reserva_confirmar_cliente', args=[self.reserva.pk])
+        response = self.client.get(url)
+        self.assertContains(response, '<input type="hidden" name="modalidad" value="total">', html=True)
+        self.assertNotContains(response, 'Abonar el')
+
+    def test_reserva_con_pago_anterior_conserva_el_porcentaje_inicial(self):
+        ConfiguracionAbono.objects.create(porcentaje=30)
+        abono = PagoAbono.objects.create(valor=3600, fecha=self.reserva.fecha)
+        self.reserva.id_abono = abono
+        self.reserva.save(update_fields=['id_abono'])
+        self.assertEqual(self.reserva.porcentaje_abono, 20)
+        self.assertEqual(self.reserva.saldo_restante, 14400)
+
     def test_cliente_no_accede_a_reserva_ajena(self):
         enlace_pago = reverse('reserva_confirmar_cliente', args=[self.reserva.pk])
         self.assertContains(self.client.get(enlace_pago), 'Manicure CRUD')
@@ -1559,6 +1608,100 @@ class AdminLiveDataTests(TestCase):
         )
         self.assertEqual(list(response.context['reservas']), [self.reserva])
 
+    def test_agenda_pagina_sin_omitir_citas_y_conserva_los_filtros(self):
+        Reserva.objects.bulk_create([
+            Reserva(
+                id_cliente=self.cliente,
+                id_personal=self.personal,
+                id_personal_servicio=self.reserva.id_personal_servicio,
+                fecha=self.reserva.fecha,
+                hora=self.reserva.hora,
+                estado=self.reserva.estado,
+            )
+            for _ in range(51)
+        ])
+        url = reverse('agendar_cita_admin')
+        filtros = {'fecha': self.reserva.fecha.isoformat(), 'cliente': 'Cliente real', 'pago': 'sin_pago'}
+        primera = self.client.get(url, filtros)
+        segunda = self.client.get(url, {**filtros, 'page': 2})
+        inicial = primera.context['reservas']
+        final = segunda.context['reservas']
+        self.assertEqual(inicial.paginator.count, 52)
+        self.assertContains(primera, 'class="appointment-item"', count=50)
+        self.assertContains(segunda, 'class="appointment-item"', count=2)
+        self.assertContains(primera, 'cliente=Cliente+real&amp;pago=sin_pago&amp;page=2#resultados-citas')
+        self.assertEqual(
+            [reserva.pk for reserva in (*inicial, *final)],
+            list(Reserva.objects.order_by('pk').values_list('pk', flat=True)),
+        )
+
+    def test_disponibilidad_reconoce_servicios_cortos_y_liberacion_por_cancelacion(self):
+        asignacion = self.reserva.id_personal_servicio
+        servicio_largo = Servicio.objects.create(nombre_s='Servicio largo', descripcion='Prueba de disponibilidad')
+        ServicioPersonal.objects.create(
+            id_personal=self.personal, id_servicio=servicio_largo,
+            duracion_aproximada=120, precio=25000,
+        )
+        bloqueada = Reserva.objects.create(
+            id_cliente=self.cliente, id_personal=self.personal, id_personal_servicio=asignacion,
+            fecha=self.reserva.fecha, hora='11:00', estado='confirmado',
+        )
+        filtros = {'fecha': self.reserva.fecha.isoformat()}
+        url = reverse('agendar_cita_admin')
+        respuesta = self.client.get(url, filtros)
+        horarios = respuesta.context['disponibilidad'][0]['horarios']
+        ocupacion = {item['hora'].strftime('%H:%M'): item['ocupado'] for item in horarios}
+        self.assertTrue(ocupacion['09:00'])
+        self.assertFalse(ocupacion['10:00'])
+        self.assertTrue(ocupacion['11:00'])
+        self.assertContains(
+            respuesta, '<span class="availability-occupied">11:00 · Ocupado</span>', html=True,
+        )
+
+        bloqueada.estado = 'cancelado'
+        bloqueada.save(update_fields=['estado'])
+        respuesta = self.client.get(url, filtros)
+        horarios = respuesta.context['disponibilidad'][0]['horarios']
+        ocupacion = {item['hora'].strftime('%H:%M'): item['ocupado'] for item in horarios}
+        self.assertFalse(ocupacion['11:00'])
+        self.assertNotContains(respuesta, '11:00 · Ocupado')
+
+    def test_disponibilidad_consulta_profesionales_fuera_del_primer_grupo(self):
+        rol = self.personal.id_rol
+        servicio = self.reserva.id_personal_servicio.id_servicio
+        for indice in range(8):
+            profesional = Personal.objects.create(
+                nombre=f'Profesional de prueba {indice}', credenciales='', años_experiencia=1, id_rol=rol,
+            )
+            asignacion = ServicioPersonal.objects.create(
+                id_personal=profesional, id_servicio=servicio, duracion_aproximada=60, precio=25000,
+            )
+            if indice < 7:
+                Reserva.objects.create(
+                    id_cliente=self.cliente, id_personal=profesional, id_personal_servicio=asignacion,
+                    fecha=self.reserva.fecha, hora='09:00',
+                )
+        respuesta = self.client.get(reverse('agendar_cita_admin'), {'fecha': self.reserva.fecha.isoformat()})
+        horarios = respuesta.context['disponibilidad'][0]['horarios']
+        ocupacion = {item['hora'].strftime('%H:%M'): item['ocupado'] for item in horarios}
+        self.assertFalse(ocupacion['09:00'])
+        self.assertContains(
+            respuesta, '<span class="availability-partial">09:00 · Ocupado para algunos</span>', html=True,
+        )
+
+        url = reverse('agendar_cita_admin')
+        fecha = self.reserva.fecha.isoformat()
+        filtrada = self.client.get(url, {'fecha': fecha, 'profesional': self.personal.pk})
+        self.assertContains(filtrada, '<span class="availability-occupied">09:00 · Ocupado</span>', html=True)
+        self.assertNotContains(filtrada, '09:00 · Ocupado para algunos')
+
+        otro_servicio = Servicio.objects.create(nombre_s='Servicio exclusivo', descripcion='Prueba de disponibilidad')
+        ServicioPersonal.objects.create(
+            id_personal=self.personal, id_servicio=otro_servicio, duracion_aproximada=60, precio=25000,
+        )
+        por_servicio = self.client.get(url, {'fecha': fecha, 'servicio': otro_servicio.pk})
+        self.assertContains(por_servicio, '<span class="availability-occupied">09:00 · Ocupado</span>', html=True)
+
     def test_agenda_busca_semanas_consecutivas_y_cliente_en_todas_las_fechas(self):
         self.cliente.nombre_c = 'Jorge'
         self.cliente.save(update_fields=['nombre_c'])
@@ -1748,6 +1891,11 @@ class AdminLoginRedirectTests(TestCase):
         self.assertNotContains(response, 'Notificaciones')
         self.assertNotContains(response, 'Auditoría')
         self.assertNotContains(response, 'Configuración')
+
+        dashboard = reverse('vista_administracion')
+        self.assertNotContains(self.client.get(dashboard), 'Guardar porcentaje')
+        self.assertEqual(self.client.post(dashboard, {'porcentaje': 30}).status_code, 403)
+        self.assertEqual(ConfiguracionAbono.porcentaje_actual(), 20)
 
     def test_profesional_solo_ve_sus_reservas_en_la_agenda(self):
         rol = Rol.objects.create(

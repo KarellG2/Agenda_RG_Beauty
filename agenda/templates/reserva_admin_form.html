@@ -23,7 +23,7 @@
     <section class="cliente-panel reserva-panel" aria-labelledby="reserva-edit-title">
         <h2 id="reserva-edit-title">Reserva de {{ reserva.id_cliente.nombre_c }}</h2>
         {% if es_admin and not reserva.id_abono_id %}
-            <p>Pago por verificar · {{ reserva.get_modalidad_pago_display|default:"Abono del 20 %" }} · {{ reserva.importe_pago_solicitado|floatformat:"2g" }} CLP.</p>
+            <p>Pago por verificar · {{ reserva.etiqueta_pago }} · {{ reserva.importe_pago_solicitado|floatformat:"2g" }} CLP.</p>
             {% if reserva.enlace_mercado_pago %}
                 <p>La cita se confirmará cuando Mercado Pago apruebe el pago.</p>
             {% else %}

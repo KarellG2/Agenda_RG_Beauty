@@ -1,9 +1,33 @@
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models.functions import Lower, NullIf, Replace, Trim
 from django.utils import timezone
+
+
+PORCENTAJE_ABONO_INICIAL = 20
+
+
+class ConfiguracionAbono(models.Model):
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    porcentaje = models.PositiveSmallIntegerField(
+        default=PORCENTAJE_ABONO_INICIAL,
+        validators=[MinValueValidator(1), MaxValueValidator(100)],
+    )
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(id=1, porcentaje__gte=1, porcentaje__lte=100),
+                name='configuracion_abono_unica_valida',
+            ),
+        ]
+
+    @classmethod
+    def porcentaje_actual(cls):
+        return cls.objects.filter(pk=1).values_list('porcentaje', flat=True).first() or PORCENTAJE_ABONO_INICIAL
 
 
 # TABLA CLIENTE
@@ -194,7 +218,7 @@ class PagoAbono(models.Model):
 class Reserva(models.Model):
 
     class ModalidadPago(models.TextChoices):
-        ABONO = 'abono', 'Abonar el 20 %'
+        ABONO = 'abono', 'Abonar'
         TOTAL = 'total', 'Pagar el total'
 
     ESTADOS = [
@@ -244,6 +268,9 @@ class Reserva(models.Model):
     )
     modalidad_pago = models.CharField(max_length=10, choices=ModalidadPago.choices, blank=True)
     precio_acordado = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    porcentaje_abono_acordado = models.PositiveSmallIntegerField(
+        null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(100)],
+    )
     referencia_mercado_pago = models.UUIDField(null=True, blank=True, unique=True)
     enlace_mercado_pago = models.URLField(max_length=500, blank=True)
     importe_mercado_pago = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
@@ -255,6 +282,10 @@ class Reserva(models.Model):
 
     class Meta:
         db_table = 'reserva'
+        indexes = [
+            models.Index(fields=['fecha', 'hora'], name='reserva_fecha_hora_idx'),
+            models.Index(fields=['id_personal', 'fecha', 'hora'], name='reserva_personal_fecha_idx'),
+        ]
 
     @property
     def precio_cita(self):
@@ -263,8 +294,27 @@ class Reserva(models.Model):
         return self.id_personal_servicio.precio
 
     @property
+    def porcentaje_abono(self):
+        if self.porcentaje_abono_acordado is not None:
+            return self.porcentaje_abono_acordado
+        if self.id_abono_id or self.precio_acordado is not None or self.enlace_mercado_pago:
+            return PORCENTAJE_ABONO_INICIAL
+        porcentaje = getattr(self, 'porcentaje_configurado', None)
+        return porcentaje if porcentaje is not None else ConfiguracionAbono.porcentaje_actual()
+
+    @property
+    def etiqueta_pago(self):
+        if self.modalidad_pago == self.ModalidadPago.TOTAL:
+            return self.get_modalidad_pago_display()
+        return f'Abono del {self.porcentaje_abono} %'
+
+    def fijar_condiciones_pago(self):
+        self.porcentaje_abono_acordado = self.porcentaje_abono
+        self.precio_acordado = self.precio_cita
+
+    @property
     def importe_abono(self):
-        return (self.precio_cita * Decimal('0.20')).quantize(
+        return (self.precio_cita * self.porcentaje_abono / 100).quantize(
             Decimal('0.01'), rounding=ROUND_HALF_UP,
         )
 

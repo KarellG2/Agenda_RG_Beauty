@@ -258,6 +258,18 @@ h1, h2, h3, h4, h5, h6 {
     font: 0.82rem "Segoe UI", sans-serif;
 }
 
+.availability-slots .availability-occupied {
+    color: #812c42;
+    background: #f6dfe6;
+    border-color: #e1b5c2;
+}
+
+.availability-slots .availability-partial {
+    color: #68364d;
+    background: #f5e6ed;
+    border-color: #cda5b8;
+}
+
 .no-slots {
     margin: 0;
     color: var(--muted);
@@ -279,6 +291,14 @@ h1, h2, h3, h4, h5, h6 {
 
 .appointment-results {
     display: grid;
+    gap: 10px;
+    margin-top: 16px;
+}
+
+.agenda-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 10px;
     margin-top: 16px;
 }

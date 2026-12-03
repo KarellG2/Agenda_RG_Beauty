@@ -18,8 +18,8 @@
 
 .auth-brand {
     display: grid;
-    width: 54px;
-    height: 54px;
+    width: 74px;
+    height: 74px;
     margin: 0 auto 20px;
     place-items: center;
     overflow: hidden;
@@ -34,8 +34,8 @@
 }
 
 .auth-brand img {
-    width: 42px;
-    height: 42px;
+    width: 60px;
+    height: 60px;
     object-fit: contain;
 }
 

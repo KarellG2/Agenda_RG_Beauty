@@ -40,9 +40,11 @@
             {% for dia in disponibilidad %}
                 <div class="availability-day">
                     {% if vista == 'semanal' %}<h4>{{ dia.fecha|date:'l, d \d\e F'|capfirst }}</h4>{% endif %}
-                    {% if dia.horas %}
+                    {% if dia.horarios %}
                         <div class="availability-slots">
-                            {% for hora in dia.horas %}<span>{{ hora|time:'H:i' }}</span>{% endfor %}
+                            {% for horario in dia.horarios %}
+                                <span{% if horario.ocupado %} class="availability-occupied"{% elif horario.ocupado_parcial %} class="availability-partial"{% endif %}>{{ horario.hora|time:'H:i' }}{% if horario.ocupado %} · Ocupado{% elif horario.ocupado_parcial %} · Ocupado para algunos{% endif %}</span>
+                            {% endfor %}
                         </div>
                     {% else %}
                         <p class="no-slots">Sin horarios disponibles</p>
@@ -117,7 +119,7 @@
             <p class="filters-empty" role="alert">{{ error_filtro }}</p>
         {% endif %}
 
-        <div class="appointment-results" aria-live="polite">
+        <div id="resultados-citas" class="appointment-results" aria-live="polite">
             {% for reserva in reservas %}
                 <article class="appointment-item">
                     <div>
@@ -158,6 +160,19 @@
                 </div>
             {% endfor %}
         </div>
+        {% if reservas.has_other_pages %}
+            <nav class="pagination agenda-pagination" aria-label="Páginas de citas">
+                {% if reservas.has_previous %}
+                    <a class="btn-outline" href="{% querystring page=1 %}#resultados-citas">Primera</a>
+                    <a class="btn-outline" href="{% querystring page=reservas.previous_page_number %}#resultados-citas">Anterior</a>
+                {% endif %}
+                <span>{{ reservas.start_index }}–{{ reservas.end_index }} de {{ reservas.paginator.count }} citas</span>
+                {% if reservas.has_next %}
+                    <a class="btn-outline" href="{% querystring page=reservas.next_page_number %}#resultados-citas">Siguiente</a>
+                    <a class="btn-outline" href="{% querystring page=reservas.paginator.num_pages %}#resultados-citas">Última</a>
+                {% endif %}
+            </nav>
+        {% endif %}
     </section>
 </div>
 {% endblock %}

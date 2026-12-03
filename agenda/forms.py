@@ -13,6 +13,21 @@ from .models import *
 FORMATO_TELEFONO_CHILENO = '+56 9 XXXX XXXX'
 
 
+class ConfiguracionAbonoForm(forms.Form):
+    porcentaje = forms.IntegerField(
+        label='Porcentaje de abono (%)',
+        min_value=1,
+        max_value=100,
+        error_messages={
+            'required': 'Ingresa un porcentaje de abono.',
+            'invalid': 'Ingresa un porcentaje entero.',
+            'min_value': 'El porcentaje debe estar entre 1 y 100.',
+            'max_value': 'El porcentaje debe estar entre 1 y 100.',
+        },
+        widget=forms.NumberInput(attrs={'class': 'admin-field'}),
+    )
+
+
 def normalizar_telefono_chileno(telefono):
     compacto = re.sub(r'[\s-]+', '', telefono)
     if not re.fullmatch(r'\+?569[0-9]{8}', compacto):

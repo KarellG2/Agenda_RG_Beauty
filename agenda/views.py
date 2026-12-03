@@ -1,4 +1,5 @@
-from datetime import date, datetime, timedelta
+from collections import defaultdict
+from datetime import date, datetime, time, timedelta
 from uuid import uuid4
 
 from django.http import HttpResponse, HttpResponseNotAllowed, JsonResponse
@@ -154,6 +155,9 @@ def ver_citas_cliente(request):
     paginator = Paginator(citas, 5)  # 5 citas por página
     page_number = request.GET.get('page')
     page_obj = paginator.get_page(page_number)
+    porcentaje = ConfiguracionAbono.porcentaje_actual()
+    for cita in page_obj:
+        cita.porcentaje_configurado = porcentaje
     
     servicios = Servicio.objects.order_by('nombre_s')
     
@@ -250,7 +254,12 @@ def pagar_cita_cliente(request, pk=None):
                 return redirect('pagar_cita_cliente')
             if reserva.enlace_mercado_pago and mercado_pago.disponible():
                 return redirect(reserva.enlace_mercado_pago)
-            reserva.precio_acordado = reserva.precio_cita
+            reserva.fijar_condiciones_pago()
+            porcentaje_mostrado = request.POST.get('porcentaje_abono')
+            if modalidad == Reserva.ModalidadPago.ABONO and porcentaje_mostrado is not None:
+                if porcentaje_mostrado != str(reserva.porcentaje_abono_acordado):
+                    messages.warning(request, 'El porcentaje de abono cambió. Revisa el nuevo monto antes de continuar.')
+                    return redirect('reserva_confirmar_cliente', pk=reserva.pk)
             reserva.modalidad_pago = modalidad
             if mercado_pago.disponible():
                 reserva.referencia_mercado_pago = uuid4()
@@ -262,7 +271,7 @@ def pagar_cita_cliente(request, pk=None):
                 reserva.importe_mercado_pago = importe
                 reserva.enlace_mercado_pago = enlace
                 reserva.save(update_fields=[
-                    'precio_acordado', 'modalidad_pago', 'referencia_mercado_pago',
+                    'precio_acordado', 'porcentaje_abono_acordado', 'modalidad_pago', 'referencia_mercado_pago',
                     'importe_mercado_pago', 'enlace_mercado_pago',
                 ])
                 return redirect(enlace)
@@ -275,7 +284,9 @@ def pagar_cita_cliente(request, pk=None):
                 simulado=True,
             )
             reserva.estado = 'confirmado'
-            reserva.save(update_fields=['precio_acordado', 'modalidad_pago', 'id_abono', 'estado'])
+            reserva.save(update_fields=[
+                'precio_acordado', 'porcentaje_abono_acordado', 'modalidad_pago', 'id_abono', 'estado',
+            ])
         messages.success(request, 'Tu cita ha sido confirmada.')
         return redirect('ver_citas_cliente')
 
@@ -296,6 +307,7 @@ def pagar_cita_cliente(request, pk=None):
         if len(seleccion) > 10 or not seleccion.isascii() or not seleccion.isdecimal():
             return redirect('pagar_cita_cliente')
         reserva = get_object_or_404(citas, pk=seleccion)
+        reserva.porcentaje_configurado = ConfiguracionAbono.porcentaje_actual()
     return render(request, 'pagar_cita_cliente.html', {
         'citas': citas,
         'reserva': reserva,
@@ -388,7 +400,7 @@ def reserva_editar(request, pk):
                         'form': form, 'reserva': reserva, 'es_admin': es_admin,
                     })
                 if es_admin and reserva.estado == 'confirmado' and not reserva.id_abono_id:
-                    reserva.precio_acordado = reserva.precio_cita
+                    reserva.fijar_condiciones_pago()
                     reserva.id_abono = PagoAbono.objects.create(
                         valor=reserva.importe_pago_solicitado,
                         fecha=timezone.localdate(),
@@ -573,7 +585,27 @@ PAGOS_RESERVA = {
 
 @never_cache
 @requiere_rol(es_personal)
+@require_http_methods(['GET', 'POST'])
 def vista_administracion(request):
+    form_abono = None
+    if request.method == 'POST':
+        if not es_admin(request.user):
+            return render(request, 'acceso_denegado.html', status=403)
+        form_abono = ConfiguracionAbonoForm(request.POST)
+        if form_abono.is_valid():
+            porcentaje = form_abono.cleaned_data['porcentaje']
+            with transaction.atomic():
+                configuracion, _ = ConfiguracionAbono.objects.select_for_update().get_or_create(pk=1)
+                anterior = configuracion.porcentaje
+                if anterior != porcentaje:
+                    configuracion.porcentaje = porcentaje
+                    configuracion.save(update_fields=['porcentaje'])
+                    registrar_accion(request.user, f'Se cambió el abono del {anterior} % al {porcentaje} %.')
+            messages.success(request, 'Porcentaje de abono guardado.')
+            return redirect('vista_administracion')
+    elif es_admin(request.user):
+        form_abono = ConfiguracionAbonoForm(initial={'porcentaje': ConfiguracionAbono.porcentaje_actual()})
+
     hoy = timezone.localdate()
     reservas = Reserva.objects.all()
     personal_actual = None
@@ -691,6 +723,7 @@ def vista_administracion(request):
     ]
 
     return render(request, 'vista_administracion.html', {
+        'form_abono': form_abono,
         **resumen,
         'resumen_pagos': resumen_pagos,
         'estados_grafico': estados_grafico,
@@ -717,6 +750,78 @@ def vista_administracion(request):
         'tasa_cancelacion': tasa_cancelacion,
         'graficos_demanda': graficos_demanda,
     })
+
+def _disponibilidad_agenda(inicio, cantidad_dias, personal_id, servicio_id):
+    dias = [inicio + timedelta(days=offset) for offset in range(cantidad_dias)]
+    asignaciones = ServicioPersonal.objects.order_by()
+    if personal_id:
+        asignaciones = asignaciones.filter(id_personal_id=personal_id)
+    if servicio_id:
+        asignaciones = asignaciones.filter(id_servicio_id=servicio_id)
+    duraciones = {
+        profesional_id: timedelta(minutes=minutos)
+        for profesional_id, minutos in asignaciones.values('id_personal_id')
+        .annotate(minutos=Min('duracion_aproximada')).order_by('id_personal_id')
+        .values_list('id_personal_id', 'minutos')
+    }
+
+    horas = [time.fromisoformat(valor) for valor, _ in HORARIOS_DISPONIBLES]
+    pendientes = {(dia, hora) for dia in dias for hora in horas}
+    opciones = list(duraciones.items())
+    activas = Reserva.objects.filter(fecha__range=(dias[0], dias[-1])).exclude(estado='cancelado')
+    ocupacion_parcial = set()
+    if len(opciones) > 1:
+        # Agrupa por inicio para detectar ocupación aunque otro profesional esté libre.
+        turnos = activas.filter(id_personal_id__in=duraciones).order_by().values('fecha', 'hora').annotate(
+            minutos=Max('id_personal_servicio__duracion_aproximada'),
+        ).values_list('fecha', 'hora', 'minutos')
+        for dia, hora_inicio, minutos in turnos:
+            fin = datetime.combine(dia, hora_inicio) + timedelta(minutes=minutos)
+            ocupacion_parcial.update(
+                (dia, hora) for hora in horas
+                if hora_inicio <= hora and datetime.combine(dia, hora) < fin
+            )
+
+    # Con un profesional libre basta. Consulta el resto solo para los horarios
+    # que los primeros profesionales no pudieron cubrir.
+    for grupo in (opciones[:8], opciones[8:]):
+        if not grupo or not pendientes:
+            break
+        ocupadas = defaultdict(list)
+        reservas = activas.filter(
+            id_personal_id__in=[profesional_id for profesional_id, _ in grupo],
+        ).values_list(
+            'fecha', 'id_personal_id', 'hora', 'id_personal_servicio__duracion_aproximada',
+        )
+        for dia, profesional_id, hora, minutos in reservas:
+            desde = datetime.combine(dia, hora)
+            ocupadas[dia, profesional_id].append((desde, desde + timedelta(minutes=minutos)))
+
+        # Basta probar el servicio más corto de cada profesional en ese horario.
+        for dia, hora in tuple(pendientes):
+            inicio_hora = datetime.combine(dia, hora)
+            if any(
+                all(inicio_hora >= fin or inicio_hora + duracion <= desde
+                    for desde, fin in ocupadas.get((dia, profesional_id), ()))
+                for profesional_id, duracion in grupo
+            ):
+                pendientes.remove((dia, hora))
+
+    return [
+        {
+            'fecha': dia,
+            'horarios': [
+                {
+                    'hora': hora,
+                    'ocupado': (dia, hora) in pendientes,
+                    'ocupado_parcial': (dia, hora) in ocupacion_parcial and (dia, hora) not in pendientes,
+                }
+                for hora in horas
+            ] if opciones else [],
+        }
+        for dia in dias
+    ]
+
 
 @never_cache
 @requiere_rol(es_personal)
@@ -754,6 +859,12 @@ def agendar_cita_admin(request):
         'id_abono',
         'id_personal',
         'id_personal_servicio__id_servicio',
+    ).only(
+        'fecha', 'hora', 'estado', 'modalidad_pago', 'precio_acordado',
+        'id_cliente__nombre_c', 'id_cliente__telefono', 'id_cliente__correo',
+        'id_personal__nombre', 'id_personal_servicio__precio',
+        'id_personal_servicio__id_servicio__nombre_s',
+        'id_abono__valor', 'id_abono__saldo_pagado', 'id_abono__simulado',
     )
 
     if personal_actual:
@@ -836,56 +947,19 @@ def agendar_cita_admin(request):
     if error_filtro or not filtros_activos:
         query = query.none()
 
-    asignaciones_query = ServicioPersonal.objects.all()
-    if personal_actual:
-        asignaciones_query = asignaciones_query.filter(id_personal = personal_actual)
-    asignaciones = list(asignaciones_query)
     inicio_disponibilidad = (
         hoy - timedelta(days=hoy.isoweekday() % 7) if vista == 'semanal' else fecha_seleccionada
     )
-    dias = []
-    for offset in range(7 if vista == 'semanal' else 1):
-        dia = inicio_disponibilidad + timedelta(days=offset)
-        reservas_dia_query = Reserva.objects.filter(
-            fecha=dia
-            ).exclude(
-                estado='cancelado'
-                ).select_related(
-                    'id_personal_servicio'
-                    )
-        if personal_actual:
-            reservas_dia_query = reservas_dia_query.filter(id_personal=personal_actual)
-        reservas_dia = list(
-            reservas_dia_query
-        )
-        horas_disponibles = []
-        for hora, _ in HORARIOS_DISPONIBLES:
-            inicio_hora = datetime.strptime(hora, '%H:%M').time()
-            inicio_nuevo = datetime.combine(dia, inicio_hora)
-            existe_asignacion_disponible = any(
-                not any(
-                    reserva.id_personal_id == asignacion.id_personal_id
-                    and inicio_nuevo
-                    < datetime.combine(dia, reserva.hora) + timedelta(
-                        minutes=reserva.id_personal_servicio.duracion_aproximada,
-                    )
-                    and datetime.combine(dia, reserva.hora)
-                    < inicio_nuevo + timedelta(
-                        minutes=asignacion.duracion_aproximada,
-                    )
-                    for reserva in reservas_dia
-                )
-                for asignacion in asignaciones
-            )
-            if existe_asignacion_disponible:
-                horas_disponibles.append(inicio_hora)
-        dias.append({
-            'fecha': dia,
-            'horas': horas_disponibles,
-        })
+    disponibilidad = _disponibilidad_agenda(
+        inicio_disponibilidad,
+        7 if vista == 'semanal' else 1,
+        personal_actual.pk if personal_actual else (int(profesional_filtro) if profesional_filtro else None),
+        int(servicio_filtro) if servicio_filtro else None,
+    )
+    reservas = Paginator(query.order_by('fecha', 'hora', 'id_personal__nombre', 'pk'), 50)
     return render(request, 'agendar_cita_admin.html', {
-        'reservas': query.order_by('fecha', 'hora', 'id_personal__nombre'),
-        'disponibilidad': dias,
+        'reservas': reservas.get_page(request.GET.get('page')),
+        'disponibilidad': disponibilidad,
         'fecha_seleccionada': fecha_seleccionada if fecha_param else None,
         'vista': vista,
         'cliente_busqueda': cliente_busqueda,

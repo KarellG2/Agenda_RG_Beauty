@@ -65,7 +65,7 @@ def crear_checkout(reserva):
     respuesta = _api('/checkout/preferences', {
         'external_reference': str(reserva.referencia_mercado_pago),
         'items': [{
-            'title': f'{reserva.get_modalidad_pago_display()} · {reserva.id_personal_servicio.id_servicio.nombre_s}'[:120],
+            'title': f'{reserva.etiqueta_pago} · {reserva.id_personal_servicio.id_servicio.nombre_s}'[:120],
             'currency_id': 'CLP',
             'quantity': 1,
             'unit_price': int(importe),

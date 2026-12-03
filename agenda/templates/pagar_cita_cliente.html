@@ -50,21 +50,27 @@
                                     <p>Ya abonaste {{ reserva.monto_abono|floatformat:"2g" }} CLP.</p>
                                 </div>
                             {% else %}
-                            <fieldset class="pago-opciones">
-                                <legend>¿Cuánto quieres pagar?</legend>
-                                <div class="pago-tarjetas pago-importes">
-                                    <label>
-                                        <input type="radio" name="modalidad" value="abono" data-importe="{{ reserva.importe_abono|floatformat:'2g' }} CLP" required{% if reserva.modalidad_pago != 'total' %} checked{% endif %}>
-                                        <span><strong>Abonar el 20 %</strong><small>Confirma la cita con un abono</small></span>
-                                        <b class="pago-monto">{{ reserva.importe_abono|floatformat:"2g" }} CLP</b>
-                                    </label>
-                                    <label>
-                                        <input type="radio" name="modalidad" value="total" data-importe="{{ reserva.precio_cita|floatformat:'2g' }} CLP" required{% if reserva.modalidad_pago == 'total' %} checked{% endif %}>
-                                        <span><strong>Pagar el total</strong><small>Sin saldo restante</small></span>
-                                        <b class="pago-monto">{{ reserva.precio_cita|floatformat:"2g" }} CLP</b>
-                                    </label>
-                                </div>
-                            </fieldset>
+                                {% if reserva.porcentaje_abono == 100 %}
+                                    <input type="hidden" name="modalidad" value="total">
+                                    <p>Paga el total para confirmar tu cita.</p>
+                                {% else %}
+                                    <input type="hidden" name="porcentaje_abono" value="{{ reserva.porcentaje_abono }}">
+                                    <fieldset class="pago-opciones">
+                                        <legend>¿Cuánto quieres pagar?</legend>
+                                        <div class="pago-tarjetas pago-importes">
+                                            <label>
+                                                <input type="radio" name="modalidad" value="abono" data-importe="{{ reserva.importe_abono|floatformat:'2g' }} CLP" required{% if reserva.modalidad_pago != 'total' %} checked{% endif %}>
+                                                <span><strong>Abonar el {{ reserva.porcentaje_abono }} %</strong><small>Confirma la cita con un abono</small></span>
+                                                <b class="pago-monto">{{ reserva.importe_abono|floatformat:"2g" }} CLP</b>
+                                            </label>
+                                            <label>
+                                                <input type="radio" name="modalidad" value="total" data-importe="{{ reserva.precio_cita|floatformat:'2g' }} CLP" required{% if reserva.modalidad_pago == 'total' %} checked{% endif %}>
+                                                <span><strong>Pagar el total</strong><small>Sin saldo restante</small></span>
+                                                <b class="pago-monto">{{ reserva.precio_cita|floatformat:"2g" }} CLP</b>
+                                            </label>
+                                        </div>
+                                    </fieldset>
+                                {% endif %}
                             {% endif %}
                             {% if pago_en_linea and not reserva.puede_pagar_saldo %}
                                 <p>La cita se confirma cuando Mercado Pago aprueba el pago.</p>

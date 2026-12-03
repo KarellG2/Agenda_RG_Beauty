@@ -27,8 +27,8 @@
 }
 
 .landing-brand img {
-    width: 38px;
-    height: 38px;
+    width: 60px;
+    height: 60px;
     object-fit: contain;
 }
 
@@ -332,8 +332,8 @@
     }
 
     .landing-brand img {
-        width: 32px;
-        height: 32px;
+        width: 46px;
+        height: 46px;
     }
 
     .public-landing {
