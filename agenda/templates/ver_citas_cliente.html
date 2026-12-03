@@ -3,7 +3,7 @@
 
 {% block title %}Mis Citas | RG Beauty{% endblock %}
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'mis-citas.css' %}?v=2">
+<link rel="stylesheet" href="{% static 'mis-citas.css' %}?v=3">
 {% endblock %}
 
 {% block content %}
@@ -47,15 +47,16 @@
 
             {% if citas %}
 
-                <div class="table-responsive-lg citas-table-wrap" tabindex="0" role="region" aria-label="Tabla de reservas">
+                <p class="citas-scroll-help">Desliza la tabla para ver todos los datos y acciones.</p>
+                <div class="citas-table-wrap" tabindex="0" role="region" aria-label="Tabla de reservas">
 
                     <table class="table align-middle citas-table">
 
                         <thead>
                             <tr>
                                 <th>Nombre</th>
-                                <th class="citas-col-correo">Correo</th>
-                                <th class="citas-col-telefono">Teléfono</th>
+                                <th>Correo</th>
+                                <th>Teléfono</th>
                                 <th>Fecha</th>
                                 <th>Hora</th>
                                 <th>Servicio</th>
@@ -73,11 +74,11 @@
                                         {{ cita.id_cliente.nombre_c }}
                                     </td>
 
-                                    <td class="citas-col-correo">
+                                    <td>
                                         {{ cita.id_cliente.correo }}
                                     </td>
 
-                                    <td class="citas-col-telefono">
+                                    <td>
                                         {{ cita.id_cliente.telefono }}
                                     </td>
 

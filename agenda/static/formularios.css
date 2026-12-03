@@ -108,7 +108,7 @@
 @media (max-width: 768px) {
     .agenda-form .form-row,
     .filters-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .agenda-form .single-row {
@@ -117,6 +117,7 @@
 
     .primary-btn {
         width: 100%;
+        max-width: 100%;
     }
 
     .filter-actions {

@@ -56,14 +56,19 @@
     gap: 6px;
 }
 
-@media (max-width: 991px) {
-    .citas-col-correo {
-        display: none;
-    }
+.citas-scroll-help {
+    display: none;
 }
 
-@media (max-width: 767px) {
-    .citas-col-telefono {
-        display: none;
+@media (max-width: 991px) {
+    .citas-scroll-help {
+        display: block;
+        margin: 0 0 8px;
+        color: var(--muted);
+        font-size: 0.88rem;
+    }
+
+    .citas-table td:last-child {
+        min-width: 128px;
     }
 }

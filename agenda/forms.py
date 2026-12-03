@@ -27,6 +27,11 @@ class ConfiguracionAbonoForm(forms.Form):
         widget=forms.NumberInput(attrs={'class': 'admin-field'}),
     )
 
+    def clean_porcentaje(self):
+        if '.' in str(self['porcentaje'].data):
+            raise ValidationError(self.fields['porcentaje'].error_messages['invalid'], code='invalid')
+        return self.cleaned_data['porcentaje']
+
 
 def normalizar_telefono_chileno(telefono):
     compacto = re.sub(r'[\s-]+', '', telefono)

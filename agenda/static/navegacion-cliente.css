@@ -83,14 +83,20 @@
     }
 
     .header-buttons ul {
-        flex-wrap: nowrap;
         justify-content: center;
         gap: 6px;
+    }
+
+    .header-buttons .btn-nav {
+        flex: 0 0 auto;
+        max-width: 100%;
+        overflow: visible;
     }
 
     .header-buttons .nav-link {
         padding: 7px 10px;
         font-size: 0.84rem;
+        white-space: normal;
     }
 }
 
