@@ -947,12 +947,9 @@ def agendar_cita_admin(request):
     if error_filtro or not filtros_activos:
         query = query.none()
 
-    inicio_disponibilidad = (
-        hoy - timedelta(days=hoy.isoweekday() % 7) if vista == 'semanal' else fecha_seleccionada
-    )
     disponibilidad = _disponibilidad_agenda(
-        inicio_disponibilidad,
-        7 if vista == 'semanal' else 1,
+        inicio_periodo,
+        (fin_periodo - inicio_periodo).days + 1,
         personal_actual.pk if personal_actual else (int(profesional_filtro) if profesional_filtro else None),
         int(servicio_filtro) if servicio_filtro else None,
     )

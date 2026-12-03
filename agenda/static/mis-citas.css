@@ -1,6 +1,6 @@
 .citas-cliente-grid {
     display: grid;
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     align-items: start;
     gap: 22px;
 }
@@ -12,6 +12,7 @@
 }
 
 .citas-table-wrap {
+    max-width: 100%;
     overflow-x: auto;
     background: #fffafc;
     border: 1px solid var(--line);
@@ -55,9 +56,14 @@
     gap: 6px;
 }
 
-@media (max-width: 700px) {
-    .citas-cliente-grid {
-        grid-template-columns: 1fr;
-        gap: 24px;
+@media (max-width: 991px) {
+    .citas-col-correo {
+        display: none;
+    }
+}
+
+@media (max-width: 767px) {
+    .citas-col-telefono {
+        display: none;
     }
 }

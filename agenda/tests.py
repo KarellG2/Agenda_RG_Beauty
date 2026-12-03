@@ -1525,6 +1525,9 @@ class AdminLiveDataTests(TestCase):
             with self.subTest(vista=vista):
                 response = self.client.get(url, {'vista': vista, 'fecha': '', 'cliente': ' '})
                 self.assertEqual(list(response.context['reservas']), [])
+                hoy = timezone.localdate()
+                inicio = hoy - timedelta(days=hoy.isoweekday() % 7) if vista == 'semanal' else hoy
+                self.assertEqual(response.context['disponibilidad'][0]['fecha'], inicio)
 
     def test_agenda_filtra_profesionales_que_entregan_servicios(self):
         otro_profesional = Personal.objects.create(
@@ -1590,23 +1593,34 @@ class AdminLiveDataTests(TestCase):
         response = self.client.get(agenda, {'vista': 'semanal', 'fecha': '9999-12-31'})
         self.assertEqual(response.status_code, 200)
 
-    def test_disponibilidad_semanal_muestra_la_semana_actual_al_filtrar_otra_fecha(self):
+    def test_disponibilidad_y_citas_corresponden_a_la_semana_seleccionada(self):
         hoy = timezone.localdate()
-        domingo = hoy - timedelta(days=hoy.isoweekday() % 7)
-        fecha_anterior = hoy - timedelta(days=14)
-        self.reserva.fecha = fecha_anterior
-        self.reserva.save(update_fields=['fecha'])
+        proximo_domingo = hoy + timedelta(days=7 - hoy.isoweekday() % 7)
+        reserva_proxima = Reserva.objects.create(
+            id_cliente=self.cliente,
+            id_personal=self.personal,
+            id_personal_servicio=self.reserva.id_personal_servicio,
+            fecha=proximo_domingo,
+            hora='10:00',
+        )
 
         response = self.client.get(reverse('agendar_cita_admin'), {
             'vista': 'semanal',
-            'fecha': fecha_anterior.isoformat(),
+            'fecha': (proximo_domingo + timedelta(days=6)).isoformat(),
         })
 
+        disponibilidad = response.context['disponibilidad']
         self.assertEqual(
-            [dia['fecha'] for dia in response.context['disponibilidad']],
-            [domingo + timedelta(days=offset) for offset in range(7)],
+            [dia['fecha'] for dia in disponibilidad],
+            [proximo_domingo + timedelta(days=offset) for offset in range(7)],
         )
-        self.assertEqual(list(response.context['reservas']), [self.reserva])
+        horarios_domingo = {
+            horario['hora'].strftime('%H:%M'): horario['ocupado']
+            for horario in disponibilidad[0]['horarios']
+        }
+        self.assertTrue(horarios_domingo['10:00'])
+        self.assertFalse(horarios_domingo['09:00'])
+        self.assertEqual(list(response.context['reservas']), [reserva_proxima])
 
     def test_agenda_pagina_sin_omitir_citas_y_conserva_los_filtros(self):
         Reserva.objects.bulk_create([
