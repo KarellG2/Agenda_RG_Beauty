@@ -33,8 +33,6 @@
                 <dt>Pago de la cita cancelada</dt>
                 <dd>{{ reserva.monto_abono|floatformat:"2g" }} CLP{% if not reserva.id_abono.simulado and not vista_cliente %} · Revisar reembolso.{% endif %}</dd>
             {% endif %}
-            <dt>Etiquetas</dt>
-            <dd>{% for etiqueta in reserva.etiquetas.all %}<span class="appointment-tag" style="--tag-color: {{ etiqueta.color }}">{{ etiqueta.nombre }}</span>{% empty %}Sin etiquetas{% endfor %}</dd>
         </dl>
         <div class="reserva-form-actions">
             {% if vista_cliente %}

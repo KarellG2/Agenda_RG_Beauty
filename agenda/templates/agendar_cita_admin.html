@@ -24,6 +24,9 @@
         <input type="hidden" name="fecha" value="{{ fecha_seleccionada|date:'Y-m-d' }}">
         <input type="hidden" name="cliente" value="{{ cliente_busqueda }}">
         <input type="hidden" name="servicio" value="{{ servicio_filtro }}">
+        {% if not es_profesional_actual %}
+            <input type="hidden" name="profesional" value="{{ profesional_filtro }}">
+        {% endif %}
         <input type="hidden" name="estado" value="{{ estado_filtro }}">
         <button type="submit" name="vista" value="diaria" class="toggle-tab{% if vista == 'diaria' %} active{% endif %}">Vista diaria</button>
         <button type="submit" name="vista" value="semanal" class="toggle-tab{% if vista == 'semanal' %} active{% endif %}">Vista semanal</button>
@@ -73,6 +76,18 @@
                 </select>
             </div>
 
+            {% if not es_profesional_actual %}
+                <div class="filter-field">
+                    <label for="filter-profesional">Profesional</label>
+                    <select id="filter-profesional" name="profesional">
+                        <option value="">Todos los profesionales</option>
+                        {% for profesional in profesionales %}
+                            <option value="{{ profesional.pk }}"{% if profesional_filtro == profesional.pk|stringformat:'s' %} selected{% endif %}>{{ profesional.nombre }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            {% endif %}
+
             <div class="filter-field">
                 <label for="filter-estado">Estado</label>
                 <select id="filter-estado" name="estado">
@@ -88,6 +103,10 @@
             </div>
         </form>
 
+        {% if error_filtro %}
+            <p class="filters-empty" role="alert">{{ error_filtro }}</p>
+        {% endif %}
+
         <div class="appointment-results" aria-live="polite">
             {% for reserva in reservas %}
                 <article class="appointment-item">
@@ -97,13 +116,6 @@
                         <p>{{ reserva.fecha|date:'d-m-Y' }} · {{ reserva.hora|time:'H:i' }} · {{ reserva.id_cliente.telefono }} · {{ reserva.id_cliente.correo }}</p>
                         {% if user.is_staff and reserva.estado == 'cancelado' and reserva.id_abono_id and not reserva.id_abono.simulado %}
                             <p>Cita cancelada con pago. Revisar reembolso.</p>
-                        {% endif %}
-                        {% if reserva.etiquetas.exists %}
-                            <p class="appointment-tags">
-                                {% for etiqueta in reserva.etiquetas.all %}
-                                    <span class="appointment-tag" style="--tag-color: {{ etiqueta.color }}">{{ etiqueta.nombre }}</span>
-                                {% endfor %}
-                            </p>
                         {% endif %}
                     </div>
                     <span class="appointment-status status-{{ reserva.estado }}">{{ reserva.get_estado_display }}</span>
@@ -117,7 +129,9 @@
                 </article>
             {% empty %}
                 <div class="filters-empty">
-                    {% if filtros_activos %}
+                    {% if error_filtro %}
+                        <p>Corrige los filtros indicados para continuar.</p>
+                    {% elif filtros_activos %}
                         <p>No hay citas para estos filtros. Prueba otra fecha o quita algún filtro.</p>
                     {% else %}
                         <p>Aplica un filtro para ver las citas.</p>

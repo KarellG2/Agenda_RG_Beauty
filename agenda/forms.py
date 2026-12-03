@@ -275,43 +275,6 @@ class PersonalForm(forms.ModelForm):
         return password
 
 
-class EtiquetaForm(forms.ModelForm):
-    color = forms.RegexField(
-        regex=r'^#[0-9A-Fa-f]{6}$',
-        label='Color',
-        error_messages={
-            'required': 'Selecciona un color.',
-            'invalid': 'El color debe estar en formato hexadecimal, por ejemplo #D9C7CC.',
-        },
-        widget=forms.TextInput(attrs={
-            'class': 'admin-field tag-color-input',
-            'type': 'color',
-        }),
-    )
-
-    class Meta:
-        model = Etiqueta
-        fields = ['nombre', 'color']
-        labels = {'nombre': 'Nombre de la etiqueta'}
-        widgets = {
-            'nombre': forms.TextInput(attrs={'class': 'admin-field'}),
-        }
-        error_messages = {
-            'nombre': {
-                'required': 'Ingresa el nombre de la etiqueta.',
-                'max_length': 'El nombre no puede superar los 50 caracteres.',
-            },
-        }
-
-    def clean_nombre(self):
-        nombre = self.cleaned_data['nombre'].strip()
-        if not nombre:
-            raise ValidationError('Ingresa el nombre de la etiqueta.')
-        if Etiqueta.objects.filter(nombre__iexact=nombre).exists():
-            raise ValidationError('Ya existe una etiqueta con ese nombre.')
-        return nombre
-
-
 class CategoriaServicioForm(forms.ModelForm):
     class Meta:
         model = CategoriaServicio
@@ -385,13 +348,11 @@ class ReservaForm(forms.ModelForm):
             'id_personal_servicio',
             'fecha',
             'hora',
-            'etiquetas',
         ]
 
         labels = {
             'id_personal_servicio': 'Elija un servicio y profesional',
             'fecha': 'Fecha',
-            'etiquetas': 'Etiquetas (opcional)',
         }
 
         help_texts = {
@@ -400,7 +361,6 @@ class ReservaForm(forms.ModelForm):
                 'y la duración.'
             ),
             'fecha': 'Elige una fecha desde hoy en adelante.',
-            'etiquetas': 'Puedes seleccionar más de una etiqueta.',
         }
 
         widgets = {
@@ -414,7 +374,6 @@ class ReservaForm(forms.ModelForm):
                     'class': 'form-control',
                 },
             ),
-            'etiquetas': forms.CheckboxSelectMultiple(),
         }
 
     def __init__(self, *args, cliente=None, **kwargs):
@@ -426,7 +385,6 @@ class ReservaForm(forms.ModelForm):
                 'id_personal',
             ).order_by('id_servicio__nombre_s', 'id_personal__nombre')
         )
-        self.fields['etiquetas'].queryset = Etiqueta.objects.order_by('nombre')
         if cliente:
             for field_name, value in (
                 ('nombre_cliente', cliente.nombre_c),

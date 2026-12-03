@@ -18,7 +18,6 @@
         <p class="admin-section-description">Administra el catálogo de tratamientos. Los precios corresponden a los valores asignados a cada profesional.</p>
         <a class="primary-btn services-add-button" href="{% url 'servicio_crear' %}">Agregar servicio</a>
         <a class="btn-outline services-add-button" href="{% url 'categoria_servicio_crear' %}">Crear categoría</a>
-        <a class="btn-outline services-add-button" href="{% url 'etiquetas_admin' %}">Administrar etiquetas</a>
 
         {% if servicios %}
             <div class="services-grid">

@@ -348,27 +348,11 @@ class ServicioAdminTests(TestCase):
         servicio.refresh_from_db()
         self.assertEqual(servicio.categoria, categoria)
 
-    def test_crear_etiqueta_la_hace_disponible_para_reservas(self):
-        response = self.client.post(reverse('etiquetas_admin'), {
-            'nombre': 'Primera visita',
-            'color': '#D9C7CC',
-        })
+    def test_seccion_de_etiquetas_no_esta_disponible_en_administracion(self):
+        response = self.client.get(reverse('servicios_admin'))
 
-        self.assertRedirects(response, reverse('etiquetas_admin'))
-        self.assertTrue(Etiqueta.objects.filter(nombre='Primera visita').exists())
-        self.assertContains(self.client.get(reverse('etiquetas_admin')), 'Primera visita')
-
-    def test_no_crear_etiqueta_con_nombre_duplicado(self):
-        Etiqueta.objects.create(nombre='Primera visita')
-
-        response = self.client.post(reverse('etiquetas_admin'), {
-            'nombre': 'primera visita',
-            'color': '#D9C7CC',
-        })
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Ya existe una etiqueta con ese nombre.')
-        self.assertEqual(Etiqueta.objects.count(), 1)
+        self.assertNotContains(response, 'Etiquetas')
+        self.assertEqual(self.client.get('/etiquetas_admin/').status_code, 404)
 
     def test_eliminar_servicio_sin_asignaciones(self):
         servicio = Servicio.objects.create(
@@ -541,12 +525,11 @@ class ClienteReservaTests(TestCase):
         )
         self.client.force_login(user)
 
-    def test_cliente_puede_reservar_servicio_y_guardar_etiquetas(self):
+    def test_cliente_puede_reservar_servicio_sin_seccion_de_etiquetas(self):
         response = self.client.post(reverse('agendar_cita'), {
             'id_personal_servicio': self.asignacion.pk,
             'fecha': '2027-01-15',
             'hora': '10:00',
-            'etiquetas': [self.etiqueta.pk],
         })
 
         reserva = Reserva.objects.get()
@@ -554,10 +537,10 @@ class ClienteReservaTests(TestCase):
         self.assertEqual(reserva.id_cliente, self.cliente)
         self.assertEqual(reserva.id_personal_servicio, self.asignacion)
         self.assertEqual(reserva.id_personal, self.asignacion.id_personal)
-        self.assertEqual(list(reserva.etiquetas.all()), [self.etiqueta])
-        self.assertContains(
+        self.assertFalse(reserva.etiquetas.exists())
+        self.assertNotContains(
             self.client.get(reverse('ver_citas_cliente')),
-            'Primera visita',
+            'Etiquetas',
         )
 
     def test_busqueda_de_citas_inicia_vacia(self):
@@ -611,7 +594,6 @@ class ClienteReservaTests(TestCase):
             'correo_cliente': 'generado@example.com',
             'fecha': '2027-01-15',
             'hora': '10:00',
-            'etiquetas': [self.etiqueta.pk],
         })
 
         cliente = Cliente.objects.get(correo='generado@example.com')
@@ -620,7 +602,7 @@ class ClienteReservaTests(TestCase):
         self.assertEqual(cliente.nombre_c, 'Cliente generado')
         self.assertEqual(cliente.telefono, '+56987654321')
         self.assertEqual(reserva.id_personal_servicio, self.asignacion)
-        self.assertEqual(list(reserva.etiquetas.all()), [self.etiqueta])
+        self.assertFalse(reserva.etiquetas.exists())
 
     def test_cliente_no_puede_reservar_horario_ya_ocupado(self):
         fecha_cita = timezone.localdate() + timedelta(days=1)
@@ -655,14 +637,14 @@ class ClienteReservaTests(TestCase):
         self.assertContains(response, 'La fecha de la cita no puede estar en el pasado.')
         self.assertFalse(Reserva.objects.exists())
 
-    def test_formulario_cliente_muestra_profesionales_y_etiquetas_disponibles(self):
+    def test_formulario_cliente_muestra_servicios_y_no_muestra_etiquetas(self):
         response = self.client.get(reverse('agendar_cita'))
 
         self.assertContains(response, 'Manicure - Profesional')
-        self.assertContains(response, 'Primera visita')
-        self.assertContains(response, 'type="checkbox"')
+        self.assertNotContains(response, 'Etiquetas')
+        self.assertNotContains(response, 'Primera visita')
+        self.assertNotContains(response, 'type="checkbox"')
         self.assertContains(response, 'Elige una fecha desde hoy en adelante.')
-        self.assertContains(response, 'Puedes seleccionar más de una etiqueta.')
         self.assertContains(
             response,
             f'min="{timezone.localdate().isoformat()}"',
@@ -709,7 +691,7 @@ class ReservaCrudTests(TestCase):
         self.reserva.etiquetas.add(self.etiqueta)
         self.client.force_login(user)
 
-    def test_detalle_muestra_reserva_y_etiqueta(self):
+    def test_detalle_muestra_reserva_sin_etiquetas(self):
         response = self.client.get(
             reverse('reserva_detalle', args=[self.reserva.pk]),
         )
@@ -717,7 +699,9 @@ class ReservaCrudTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Manicure CRUD')
         self.assertContains(response, 'Profesional CRUD')
-        self.assertContains(response, 'Cliente frecuente')
+        self.assertNotContains(response, 'Etiquetas')
+        self.assertNotContains(response, 'Cliente frecuente')
+        self.assertTrue(self.reserva.etiquetas.filter(pk=self.etiqueta.pk).exists())
 
     def test_editar_reserva_muestra_la_fecha_actual_en_el_formulario(self):
         admin = get_user_model().objects.create_user(
@@ -1043,7 +1027,9 @@ class AdminLiveDataTests(TestCase):
         self.assertContains(response, 'Horarios disponibles')
         self.assertNotContains(response, 'name="horario"')
         self.assertContains(response, 'id="filter-servicio"')
+        self.assertContains(response, 'id="filter-profesional"')
         self.assertContains(response, 'id="filter-estado"')
+        self.assertNotContains(response, 'Etiquetas')
         self.assertNotContains(response, 'Registrar una cita manualmente')
 
     def test_agenda_admin_no_incluye_formulario_para_crear_clientes(self):
@@ -1060,6 +1046,55 @@ class AdminLiveDataTests(TestCase):
             with self.subTest(vista=vista):
                 response = self.client.get(url, {'vista': vista, 'fecha': '', 'cliente': ' '})
                 self.assertEqual(list(response.context['reservas']), [])
+
+    def test_agenda_filtra_profesionales_que_entregan_servicios(self):
+        otro_profesional = Personal.objects.create(
+            nombre='Profesional alternativo',
+            credenciales='Certificación',
+            años_experiencia=2,
+            id_rol=self.personal.id_rol,
+        )
+        asignacion = ServicioPersonal.objects.create(
+            id_personal=otro_profesional,
+            id_servicio=self.reserva.id_personal_servicio.id_servicio,
+            duracion_aproximada=45,
+            precio=20000,
+        )
+        otra_reserva = Reserva.objects.create(
+            id_cliente=self.cliente,
+            id_personal=otro_profesional,
+            id_personal_servicio=asignacion,
+            fecha=self.reserva.fecha,
+            hora='10:00',
+        )
+        sin_servicios = Personal.objects.create(
+            nombre='Profesional sin servicios',
+            credenciales='Certificación',
+            años_experiencia=1,
+            id_rol=self.personal.id_rol,
+        )
+
+        response = self.client.get(reverse('agendar_cita_admin'), {
+            'profesional': otro_profesional.pk,
+        })
+
+        self.assertEqual(list(response.context['reservas']), [otra_reserva])
+        self.assertEqual(
+            list(response.context['profesionales']),
+            [otro_profesional, self.personal],
+        )
+        self.assertNotContains(response, sin_servicios.nombre)
+
+    def test_agenda_muestra_mensaje_si_el_filtro_es_invalido(self):
+        response = self.client.get(reverse('agendar_cita_admin'), {
+            'profesional': '999999',
+        })
+
+        self.assertContains(
+            response,
+            'Selecciona un profesional que entregue el servicio elegido.',
+        )
+        self.assertEqual(list(response.context['reservas']), [])
 
     def test_disponibilidad_semanal_muestra_la_semana_actual_al_filtrar_otra_fecha(self):
         hoy = timezone.localdate()

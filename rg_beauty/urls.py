@@ -56,11 +56,6 @@ urlpatterns = [
     # CATEGORIAS
     path('categorias_servicio/crear/', views.categoria_servicio_crear, name='categoria_servicio_crear'),
 
-    # ETIQUETAS
-    path('etiquetas_admin/', views.etiquetas_admin, name='etiquetas_admin'),
-    path('etiquetas_admin/<int:pk>/editar/', views.etiqueta_editar, name='etiqueta_editar'),
-    path('etiquetas_admin/<int:pk>/eliminar/', views.etiqueta_eliminar, name='etiqueta_eliminar'),
-
     # NOTIFICACIONES
     path('notificaciones_admin/', views.notificaciones_admin, name='notificaciones_admin'),
 

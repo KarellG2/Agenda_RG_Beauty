@@ -99,7 +99,7 @@ def landing_cliente(request):
             'id_personal',
             'id_personal_servicio__id_servicio',
             'id_personal_servicio__id_personal'
-        ).prefetch_related('etiquetas').order_by('fecha', 'hora')
+        ).order_by('fecha', 'hora')
         
     return render(
         request,
@@ -131,7 +131,7 @@ def ver_citas_cliente(request):
         'id_abono',
         'id_personal_servicio__id_servicio',
         'id_personal_servicio__id_personal'
-    ).prefetch_related('etiquetas').order_by('fecha', 'hora') #<- prefetch optimizar
+    ).order_by('fecha', 'hora')
     
     q = request.GET.get('q', '').strip()
     if q:
@@ -181,7 +181,7 @@ def _reserva_permitida(request, pk):
             'id_personal',
             'id_personal_servicio__id_servicio',
             'id_personal_servicio__id_personal',
-        ).prefetch_related('etiquetas'),
+        ),
         pk=pk,
     )
 
@@ -661,32 +661,76 @@ def agendar_cita_admin(request):
         'id_cliente',
         'id_personal',
         'id_personal_servicio__id_servicio',
-    ).prefetch_related('etiquetas')
+    )
 
     if personal_actual:
         query = query.filter(id_personal=personal_actual)
+
+    servicios = Servicio.objects.order_by('nombre_s')
+    if personal_actual:
+        servicios = servicios.filter(
+            personal_asignado__id_personal=personal_actual
+        ).distinct()
+
+    servicio_filtro = request.GET.get('servicio', '').strip()
+    error_filtro = []
+    if servicio_filtro:
+        if (
+            servicio_filtro.isascii()
+            and servicio_filtro.isdecimal()
+            and servicios.filter(pk=int(servicio_filtro)).exists()
+        ):
+            query = query.filter(
+                id_personal_servicio__id_servicio_id=int(servicio_filtro),
+            )
+        else:
+            error_filtro.append('Selecciona un servicio válido.')
+            servicio_filtro = ''
+
+    profesionales = Personal.objects.filter(
+        servicios_asignados__isnull=False,
+    ).distinct().order_by('nombre')
+    if personal_actual:
+        profesionales = profesionales.filter(pk=personal_actual.pk)
+    if servicio_filtro:
+        profesionales = profesionales.filter(
+            servicios_asignados__id_servicio_id=int(servicio_filtro),
+        ).distinct()
+
+    profesional_filtro = request.GET.get('profesional', '').strip()
+    if profesional_filtro:
+        if (
+            profesional_filtro.isascii()
+            and profesional_filtro.isdecimal()
+            and profesionales.filter(pk=int(profesional_filtro)).exists()
+        ):
+            query = query.filter(id_personal_id=int(profesional_filtro))
+        else:
+            error_filtro.append(
+                'Selecciona un profesional que entregue el servicio elegido.'
+            )
+            profesional_filtro = ''
 
     if fecha_param:
         query = query.filter(fecha__range=(inicio_periodo, fin_periodo))
     if cliente_busqueda:
         query = query.filter(id_cliente__nombre_c__icontains=cliente_busqueda)
 
-    servicio_filtro = request.GET.get('servicio', '')
-    if servicio_filtro.isdigit():
-        query = query.filter(
-            id_personal_servicio__id_servicio_id=int(servicio_filtro),
-        )
-    else:
-        servicio_filtro = ''
-
     estados = Reserva.ESTADOS
-    estado_filtro = request.GET.get('estado', '')
-    if estado_filtro in dict(estados):
+    estado_filtro = request.GET.get('estado', '').strip()
+    if estado_filtro and estado_filtro in dict(estados):
         query = query.filter(estado=estado_filtro)
-    else:
+    elif estado_filtro:
+        error_filtro.append('Selecciona un estado válido.')
         estado_filtro = ''
 
-    filtros_activos = bool(fecha_param or cliente_busqueda or servicio_filtro or estado_filtro)
+    filtros_activos = bool(
+        fecha_param
+        or cliente_busqueda
+        or servicio_filtro
+        or profesional_filtro
+        or estado_filtro
+    )
     if not filtros_activos:
         query = query.none()
 
@@ -737,13 +781,6 @@ def agendar_cita_admin(request):
             'fecha': dia,
             'horas': horas_disponibles,
         })
-    servicios = Servicio.objects.order_by('nombre_s')
-
-    if personal_actual:
-        servicios = servicios.filter(
-            personal_asignado__id_personal=personal_actual
-        ).distinct()
-
     return render(request, 'agendar_cita_admin.html', {
         'reservas': query.order_by('fecha', 'hora', 'id_personal__nombre'),
         'disponibilidad': dias,
@@ -752,9 +789,13 @@ def agendar_cita_admin(request):
         'cliente_busqueda': cliente_busqueda,
         'servicios': servicios,
         'servicio_filtro': servicio_filtro,
+        'profesionales': profesionales,
+        'profesional_filtro': profesional_filtro,
         'estado_filtro': estado_filtro,
         'estados': estados,
         'filtros_activos': filtros_activos,
+        'error_filtro': ' '.join(error_filtro),
+        'es_profesional_actual': personal_actual is not None,
     })
 
 @never_cache
@@ -1049,70 +1090,6 @@ def categoria_servicio_crear(request):
     return render(request, 'categoria_servicio_form.html', {
         'form': form,
     })
-
-@never_cache
-@requiere_rol(es_admin)
-def etiquetas_admin(request):
-    if request.method == 'POST':
-        form = EtiquetaForm(request.POST)
-        if form.is_valid():
-            etiqueta = form.save()
-            registrar_accion(
-                request.user,
-                f'Se creó la etiqueta "{etiqueta.nombre}".',
-            )
-            messages.success(
-                request,
-                'La etiqueta se creó correctamente y ya está disponible para las reservas.',
-            )
-            return redirect('etiquetas_admin')
-    else:
-        form = EtiquetaForm()
-    return render(request, 'etiquetas_admin.html', {
-        'form': form,
-        'etiquetas': Etiqueta.objects.order_by('nombre'),
-    })
-
-@never_cache
-@requiere_rol(es_admin)
-def etiqueta_editar(request, pk):
-    etiqueta = get_object_or_404(Etiqueta, pk=pk)
-    if request.method == 'POST':
-        form = EtiquetaForm(request.POST, instance=etiqueta)
-        if form.is_valid():
-            with transaction.atomic():
-                etiqueta = form.save()
-            registrar_accion(
-                request.user,
-                f'Se actualizó la etiqueta "{etiqueta.nombre}".',
-            )
-            messages.success(request, 'La etiqueta se actualizó correctamente.')
-            return redirect('etiquetas_admin')
-    else:
-        form = EtiquetaForm(instance=etiqueta)
-    return render(request, 'etiqueta/etiquetas_editar.html', {'form': form, 'etiqueta': etiqueta})
-
-@never_cache
-@requiere_rol(es_admin)
-def etiqueta_eliminar(request, pk):
-    etiqueta = get_object_or_404(Etiqueta, pk=pk)
-    if request.method == 'GET':
-        return render(request, 'etiqueta/etiqueta_confirmar_eliminar.html', {
-            'etiqueta': etiqueta,
-        })
-    if request.method != 'POST':
-        return HttpResponseNotAllowed(['GET', 'POST'])
-
-    nombre_etiqueta = etiqueta.nombre
-    etiqueta.delete()
-    registrar_accion(
-        request.user,
-        f'Se eliminó la etiqueta "{nombre_etiqueta}".',
-    )
-
-    messages.success(request, 'La etiqueta se eliminó correctamente.')
-    return redirect('etiquetas_admin')
-
 
 @never_cache
 @requiere_rol(es_admin)

@@ -54,17 +54,6 @@
                 {% if form.hora.help_text %}<small>{{ form.hora.help_text }}</small>{% endif %}
                 {{ form.hora.errors }}
             </div>
-            <div class="campo-formulario">
-                {{ form.etiquetas.label_tag }}
-                <div class="tag-list">
-                    {{ form.etiquetas }}
-                </div>
-                {% if form.etiquetas.help_text %}<small>{{ form.etiquetas.help_text }}</small>{% endif %}
-                {{ form.etiquetas.errors }}
-                {% if not form.etiquetas.field.queryset %}
-                    <small>Por ahora no hay etiquetas disponibles.</small>
-                {% endif %}
-            </div>
             {% if form.non_field_errors %}
                 <div class="alert alert-danger" role="alert">
                     {{ form.non_field_errors }}

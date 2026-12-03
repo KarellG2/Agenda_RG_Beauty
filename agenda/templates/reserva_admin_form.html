@@ -17,7 +17,7 @@
             <p>Elige una nueva fecha y hora para tu cita.</p>
         {% else %}
             <h1>Editar reserva</h1>
-            <p>Actualiza el servicio, la fecha, el horario o las etiquetas.</p>
+            <p>Actualiza el servicio, la fecha o el horario.</p>
         {% endif %}
     </header>
     <section class="cliente-panel reserva-panel" aria-labelledby="reserva-edit-title">
@@ -36,11 +36,7 @@
             {% for field in form %}
                 <div class="campo-formulario">
                     {{ field.label_tag }}
-                    {% if field.name == 'etiquetas' %}
-                        <div class="tag-list">{{ field }}</div>
-                    {% else %}
-                        {{ field }}
-                    {% endif %}
+                    {{ field }}
                     {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}
                     {% if reagendar and field.name == 'hora' %}<small id="estado-horarios" role="status"></small>{% endif %}
                     {{ field.errors }}

@@ -59,7 +59,6 @@
                                 <th>Fecha</th>
                                 <th>Hora</th>
                                 <th>Servicio</th>
-                                <th class="d-none d-lg-table-cell">Etiquetas</th>
                                 <th>Estado</th>
                                 <th>Acciones</th>
                             </tr>
@@ -92,14 +91,6 @@
 
                                     <td>
                                         {{ cita.id_personal_servicio.id_servicio.nombre_s }}
-                                    </td>
-
-                                    <td class="d-none d-lg-table-cell">
-                                        {% for etiqueta in cita.etiquetas.all %}
-                                            <span class="appointment-tag" style="--tag-color: {{ etiqueta.color }}">{{ etiqueta.nombre }}</span>
-                                        {% empty %}
-                                            Sin etiquetas
-                                        {% endfor %}
                                     </td>
 
                                     <td>
