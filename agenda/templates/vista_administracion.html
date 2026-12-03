@@ -1,11 +1,13 @@
 {% extends "base_template.html" %}
+{% load static %}
 
 {% block title %}RG Beauty - Vista de la dueña{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{% static 'dashboard-rg.css' %}?v=2">{% endblock %}
 {% block topbar %}
 {% include "admin_navbar.html" with active_page="dashboard" %}
 {% endblock %}
 {% block content %}
-<div class="admin-dashboard">
+<div class="admin-dashboard rg-dashboard">
     <header class="agenda-header">
         <p class="agenda-eyebrow">Panel de administración</p>
         <h1>Dashboard</h1>
@@ -38,32 +40,65 @@
         </div>
     </section>
 
-    <section class="admin-section indicators">
-        <h2>Indicadores operacionales</h2>
-        <p class="section-note">Indicadores calculados desde los datos guardados.</p>
-
-        <div class="indicator-grid">
-            <div class="indicator-card">
-                <span class="indicator-label">Clientes registrados</span>
-                <div class="indicator-value">{{ clientes_registrados }}</div>
-            </div>
-            <div class="indicator-card">
-                <span class="indicator-label">Profesionales</span>
-                <div class="indicator-value">{{ profesionales_registrados }}</div>
-            </div>
-            <div class="indicator-card">
-                <span class="indicator-label">Servicios</span>
-                <div class="indicator-value">{{ servicios_registrados }}</div>
-            </div>
-            <div class="indicator-card">
-                <span class="indicator-label">Tasa de cancelación</span>
-                <div class="indicator-value">{{ tasa_cancelacion }} %</div>
-            </div>
+    <section class="admin-section" aria-labelledby="dashboard-reservas-titulo">
+        <h2 id="dashboard-reservas-titulo">Análisis de reservas</h2>
+        <div class="rg-chart-grid">
+            <article class="rg-chart-card">
+                <h3>Estado de las reservas</h3>
+                <div class="rg-chart-distribution">
+                    <div class="rg-chart-donut{% if not total_reservas %} is-empty{% endif %}"
+                         style="--fin-pendientes: {{ fin_pendientes }}deg; --fin-confirmadas: {{ fin_confirmadas }}deg;">
+                        <div><strong>{{ total_reservas }}</strong><span>Reservas totales</span></div>
+                    </div>
+                    <ul class="rg-chart-legend">
+                        {% for estado in estados_grafico %}
+                            <li class="rg-chart-{{ estado.clave }}">
+                                <span class="rg-chart-swatch" aria-hidden="true"></span>
+                                <span>{{ estado.etiqueta }}</span>
+                                <span><strong>{{ estado.cantidad }}</strong> ({{ estado.porcentaje|floatformat:1 }} %)</span>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            </article>
+            <article class="rg-chart-card">
+                <h3>Comparativa de reservas</h3>
+                <div class="rg-chart-comparison">
+                    <div class="rg-chart-axis" aria-hidden="true">
+                        {% for marca in marcas_comparativa %}<span>{{ marca }}</span>{% endfor %}
+                    </div>
+                    <ul class="rg-chart-columns">
+                        {% for barra in comparativa %}
+                            <li class="rg-chart-{{ barra.clave }}">
+                                <div class="rg-chart-plot" style="--altura: {{ barra.altura }};">
+                                    <span class="rg-chart-bar" aria-hidden="true"></span>
+                                    <strong>{{ barra.cantidad }}</strong>
+                                </div>
+                                <span class="rg-chart-caption">{{ barra.etiqueta }}</span>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            </article>
         </div>
     </section>
 
-    <section class="admin-section dashboard-demand" aria-labelledby="dashboard-demand-title">
-        <h2 id="dashboard-demand-title">Análisis de reservas y cancelaciones</h2>
+    <section class="admin-section" aria-labelledby="dashboard-pagos-titulo">
+        <h2 id="dashboard-pagos-titulo">Estado de los pagos</h2>
+        <p class="admin-subtitle">Selecciona un estado para ver las citas correspondientes. El resumen incluye las reservas activas.</p>
+        <div class="rg-payment-grid">
+            {% for pago in resumen_pagos %}
+                <a class="summary-card rg-payment-card" href="{% url 'agendar_cita_admin' %}?pago={{ pago.clave }}">
+                    <span class="summary-label">{{ pago.etiqueta }}</span>
+                    <span class="summary-number">{{ pago.cantidad }}</span>
+                    <span class="rg-payment-link" aria-hidden="true">→</span>
+                </a>
+            {% endfor %}
+        </div>
+    </section>
+
+    <details class="admin-section dashboard-demand">
+        <summary>Detalle por día y horario</summary>
         <p class="dashboard-demand-note">
             Histórico de citas registradas. Las cancelaciones se agrupan por el horario agendado, no por el momento de cancelación. Las reservas totales incluyen las canceladas.
         </p>
@@ -72,27 +107,22 @@
                 <article class="dashboard-demand-card">
                     <h3>{{ grafico.titulo }}</h3>
                     {% if grafico.hay_datos %}
-                        <ol class="dashboard-demand-list">
+                        <ul class="dashboard-demand-series{% if grafico.cancelacion %} is-cancelled{% endif %}">
                             {% for fila in grafico.filas %}
-                                <li class="dashboard-demand-row">
-                                    <span>{{ fila.etiqueta }}</span>
-                                    <div class="dashboard-demand-track" aria-hidden="true">
-                                        <div
-                                            class="dashboard-demand-bar{% if grafico.cancelacion %} is-cancelled{% endif %}"
-                                            style="width: {{ fila.ancho }}%"
-                                        ></div>
-                                    </div>
-                                    <span class="dashboard-demand-value">{{ fila.cantidad }}</span>
+                                <li>
+                                    <span class="dashboard-demand-label">{{ fila.etiqueta }}</span>
+                                    <meter min="0" max="{{ grafico.maximo }}" value="{{ fila.cantidad }}" aria-hidden="true"></meter>
+                                    <strong>{{ fila.cantidad }}</strong>
                                 </li>
                             {% endfor %}
-                        </ol>
+                        </ul>
                     {% else %}
                         <p class="dashboard-demand-empty">Todavía no hay datos para este gráfico.</p>
                     {% endif %}
                 </article>
             {% endfor %}
         </div>
-    </section>
+    </details>
 
     <section class="agenda-callout">
         <div class="callout-text">

@@ -19,6 +19,7 @@
         <h2 id="delete-title">¿Desea eliminar su cuenta?</h2>
         <p>{{ cliente.nombre_c }} - {{ cliente.telefono }}</p>
         <p>Esta acción no se puede deshacer.</p>
+        <p>Solo puedes eliminar tu cuenta si todas tus citas están canceladas. El historial de esas citas se conserva sin tus datos de contacto.</p>
         <div class="reserva-form-actions">
             <form method="post">
                 {% csrf_token %}

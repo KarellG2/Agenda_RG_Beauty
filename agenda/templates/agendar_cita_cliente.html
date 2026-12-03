@@ -5,6 +5,7 @@
 {% block page_styles %}
 <link rel="stylesheet" href="{% static 'agendar-cliente.css' %}">
 <script src="{% static 'filtrar-servicios-profesional.js' %}" defer></script>
+<script src="{% static 'reagendar-cita.js' %}?v=2" defer></script>
 {% endblock %}
 
 {% block content %}
@@ -17,7 +18,7 @@
 
     <section class="cliente-panel reserva-panel" aria-labelledby="reserva-title">
         <h2 id="reserva-title">Detalles de tu reserva</h2>
-        <form class="reserva-form" method="post" action="{% url 'agendar_cita' %}" data-filtro-profesional>
+        <form class="reserva-form" method="post" action="{% url 'agendar_cita' %}" data-filtro-profesional data-horarios>
             {% csrf_token %}
             <div class="campo-formulario">
                 {{ form.profesional.label_tag }}
@@ -34,7 +35,7 @@
                     required
                 >
                     <option value="">Selecciona un servicio</option>
-                    {% for asignacion in form.fields.id_personal_servicio.queryset %}
+                    {% for asignacion in form.servicios_disponibles %}
                         <option
                             value="{{ asignacion.pk }}"
                             data-profesional="{{ asignacion.id_personal_id }}"
@@ -75,6 +76,7 @@
                 {{ form.hora.label_tag }}
                 {{ form.hora }}
                 {% if form.hora.help_text %}<small>{{ form.hora.help_text }}</small>{% endif %}
+                <small id="estado-horarios" role="status"></small>
                 {{ form.hora.errors }}
             </div>
             {% if form.non_field_errors %}

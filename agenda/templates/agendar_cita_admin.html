@@ -28,6 +28,7 @@
             <input type="hidden" name="profesional" value="{{ profesional_filtro }}">
         {% endif %}
         <input type="hidden" name="estado" value="{{ estado_filtro }}">
+        <input type="hidden" name="pago" value="{{ pago_filtro }}">
         <button type="submit" name="vista" value="diaria" class="toggle-tab{% if vista == 'diaria' %} active{% endif %}">Vista diaria</button>
         <button type="submit" name="vista" value="semanal" class="toggle-tab{% if vista == 'semanal' %} active{% endif %}">Vista semanal</button>
     </form>
@@ -97,6 +98,15 @@
                     {% endfor %}
                 </select>
             </div>
+            <div class="filter-field">
+                <label for="filter-pago">Pago</label>
+                <select id="filter-pago" name="pago">
+                    <option value="">Todos los pagos</option>
+                    {% for value, label in opciones_pago %}
+                        <option value="{{ value }}"{% if pago_filtro == value %} selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
             <div class="filter-actions">
                 <button type="submit" class="filter-submit">Aplicar filtros</button>
                 <a href="{% url 'agendar_cita_admin' %}?vista={{ vista }}">Limpiar filtros</a>
@@ -114,6 +124,15 @@
                         <h3>{{ reserva.id_cliente.nombre_c }}</h3>
                         <p>{{ reserva.id_personal_servicio.id_servicio.nombre_s }} · {{ reserva.id_personal.nombre }}</p>
                         <p>{{ reserva.fecha|date:'d-m-Y' }} · {{ reserva.hora|time:'H:i' }} · {{ reserva.id_cliente.telefono }} · {{ reserva.id_cliente.correo }}</p>
+                        {% if reserva.estado != 'cancelado' %}
+                            {% if not reserva.id_abono_id %}
+                                <p>Sin pago</p>
+                            {% elif reserva.saldo_restante > 0 %}
+                                <p>Con abono · Saldo {{ reserva.saldo_restante|floatformat:"2g" }} CLP</p>
+                            {% else %}
+                                <p>Pago completo</p>
+                            {% endif %}
+                        {% endif %}
                         {% if user.is_staff and reserva.estado == 'cancelado' and reserva.id_abono_id and not reserva.id_abono.simulado %}
                             <p>Cita cancelada con pago. Revisar reembolso.</p>
                         {% endif %}

@@ -142,11 +142,14 @@ def ver_citas_cliente(request):
             Q(id_personal__nombre__icontains=q)
         ).distinct()
         
-    servicio_id = request.GET.get('servicio', '')
-    if servicio_id.isdigit():
-        citas = citas.filter(
-            id_personal_servicio__id_servicio_id=int(servicio_id)
-        )
+    servicio_id = request.GET.get('servicio', '').strip()
+    if servicio_id:
+        if len(servicio_id) <= 10 and servicio_id.isascii() and servicio_id.isdecimal():
+            citas = citas.filter(id_personal_servicio__id_servicio_id=int(servicio_id))
+        else:
+            servicio_id = ''
+            citas = citas.none()
+            messages.warning(request, 'Selecciona un servicio válido.')
     
     paginator = Paginator(citas, 5)  # 5 citas por página
     page_number = request.GET.get('page')
@@ -325,7 +328,7 @@ def _reagendar_reserva_cliente(request, reserva):
             fecha = date.fromisoformat(request.GET['horarios'])
         except ValueError:
             return JsonResponse({'horarios': []}, status=400)
-        return JsonResponse({'horarios': horarios_para_reagendar(reserva, fecha)})
+        return JsonResponse({'horarios': horarios_para_servicio(reserva.id_personal_servicio, fecha, reserva)})
     if not reserva.gestionable_por_cliente:
         messages.error(request, 'Esta cita ya no se puede reagendar.')
         return redirect('ver_citas_cliente')
@@ -363,13 +366,16 @@ def reserva_editar(request, pk):
 
     es_admin = request.user.is_staff
     form_class = ReservaAdminForm if es_admin else ReservaForm
+    personal_autorizado = None if es_admin else reserva.id_personal_id
     if request.method == 'POST':
         with transaction.atomic():
-            personal_autorizado = reserva.id_personal_id
             reserva = get_object_or_404(Reserva.objects.select_for_update(), pk=pk)
             if not es_admin and reserva.id_personal_id != personal_autorizado:
                 return render(request, 'acceso_denegado.html', status=403)
-            form = form_class(request.POST, instance=reserva, cliente=reserva.id_cliente)
+            form = form_class(
+                request.POST, instance=reserva, cliente=reserva.id_cliente,
+                personal_id=personal_autorizado,
+            )
             if form.is_valid():
                 reserva = form.save(commit=False)
                 reserva.id_personal = reserva.id_personal_servicio.id_personal
@@ -391,12 +397,11 @@ def reserva_editar(request, pk):
                     reserva.estado = 'confirmado'
                 reserva.save()
                 form.save_m2m()
-                if es_admin:
-                    registrar_accion(request.user, f'Se actualizó la reserva #{reserva.pk}.')
+                registrar_accion(request.user, f'Se actualizó la reserva #{reserva.pk}.')
                 messages.success(request, 'La reserva se actualizó correctamente.')
                 return redirect('reserva_detalle', pk=reserva.pk)
     elif request.method == 'GET':
-        form = form_class(instance=reserva, cliente=reserva.id_cliente)
+        form = form_class(instance=reserva, cliente=reserva.id_cliente, personal_id=personal_autorizado)
     else:
         return HttpResponseNotAllowed(['GET', 'POST'])
 
@@ -459,7 +464,19 @@ def reserva_eliminar(request, pk):
     )
 
 @never_cache
+@require_http_methods(['GET', 'POST'])
 def agendar_cita(request):
+    if request.method == 'GET' and 'horarios' in request.GET:
+        servicio_id = request.GET.get('servicio', '')
+        try:
+            fecha = date.fromisoformat(request.GET['horarios'])
+        except ValueError:
+            return JsonResponse({'horarios': []}, status=400)
+        if not (0 < len(servicio_id) <= 10 and servicio_id.isascii() and servicio_id.isdecimal()):
+            return JsonResponse({'horarios': []}, status=400)
+        servicio = get_object_or_404(ServicioPersonal, pk=servicio_id)
+        return JsonResponse({'horarios': horarios_para_servicio(servicio, fecha)})
+
     cliente = None
     if request.user.is_authenticated and not request.user.is_staff:
         cliente = Cliente.objects.filter(usuario=request.user).first()
@@ -485,9 +502,7 @@ def agendar_cita(request):
                     clientes_por_correo = Cliente.objects.filter(
                         correo__iexact=correo,
                     ).order_by('id_cliente')
-                    clientes_por_telefono = Cliente.objects.filter(
-                        telefono=telefono,
-                    ).order_by('id_cliente')
+                    clientes_por_telefono = clientes_por_telefono_chileno(telefono).order_by('id_cliente')
                     cliente_correo = clientes_por_correo.first()
                     cliente_telefono = clientes_por_telefono.first()
                     if (
@@ -508,7 +523,7 @@ def agendar_cita(request):
 
                     cliente = cliente_correo or cliente_telefono
                     if cliente and cliente.usuario_id:
-                        if cliente.telefono != telefono:
+                        if not cliente_telefono or cliente_telefono.pk != cliente.pk:
                             form.add_error(
                                 'telefono_cliente',
                                 'Este cliente ya tiene una cuenta. Inicia sesión para reservar.',
@@ -518,7 +533,7 @@ def agendar_cita(request):
                                 'agendar_cita_cliente.html',
                                 {'form': form},
                             )
-                        if not cliente.usuario.check_password(telefono):
+                        if not cliente.usuario.check_password(cliente.telefono):
                             form.add_error(
                                 'telefono_cliente',
                                 'Esta cuenta ya está registrada. Inicia sesión para reservar.',
@@ -556,6 +571,11 @@ def agendar_cita(request):
                         cliente.usuario = nuevo_usuario
                         cliente.save(update_fields=['usuario'])
 
+                cliente = Cliente.objects.select_for_update().filter(
+                    pk=cliente.pk, usuario_id=cliente.usuario_id,
+                ).first()
+                if cliente is None:
+                    return redirect('login_cliente')
                 reserva = form.save(commit=False)
                 reserva.id_cliente = cliente
                 reserva.id_personal = reserva.id_personal_servicio.id_personal
@@ -590,6 +610,19 @@ def agendar_cita(request):
 def ver_citas(request):
     return render(request, 'ver_citas_cliente.html')
 
+
+_PAGO_COMPLETO = Q(id_abono__isnull=False) & (
+    Q(modalidad_pago=Reserva.ModalidadPago.TOTAL)
+    | Q(precio_acordado__lte=F('id_abono__valor') + F('id_abono__saldo_pagado'))
+    | Q(precio_acordado__isnull=True, id_abono__valor__lte=0)
+)
+PAGOS_RESERVA = {
+    'sin_pago': ('Sin pago', Q(id_abono__isnull=True)),
+    'abono': ('Con abono', Q(id_abono__isnull=False) & ~_PAGO_COMPLETO),
+    'pagado': ('Pago completo', _PAGO_COMPLETO),
+}
+
+
 @never_cache
 @requiere_rol(es_personal)
 def vista_administracion(request):
@@ -600,9 +633,41 @@ def vista_administracion(request):
         personal_actual = get_object_or_404(Personal, usuario=request.user)
         reservas = reservas.filter(id_personal=personal_actual)
 
-    citas_hoy = reservas.filter(fecha=hoy)
-    total_reservas = reservas.count()
-    canceladas = reservas.filter(estado='cancelado').count()
+    resumen = reservas.aggregate(
+        citas_hoy=Count('pk', filter=Q(fecha=hoy)),
+        pendientes=Count('pk', filter=Q(estado='pendiente')),
+        confirmadas=Count('pk', filter=Q(estado='confirmado')),
+        canceladas=Count('pk', filter=Q(estado='cancelado')),
+        total_reservas=Count('pk'),
+        **{
+            clave: Count('pk', filter=regla & ~Q(estado='cancelado'))
+            for clave, (_, regla) in PAGOS_RESERVA.items()
+        },
+    )
+    total_reservas = resumen['total_reservas']
+    canceladas = resumen['canceladas']
+    resumen_pagos = [
+        {'clave': clave, 'etiqueta': etiqueta, 'cantidad': resumen[clave]}
+        for clave, (etiqueta, _) in PAGOS_RESERVA.items()
+    ]
+    estados_grafico = [
+        {'clave': clave, 'etiqueta': etiqueta, 'cantidad': resumen[clave],
+         'porcentaje': resumen[clave] * 100 / (total_reservas or 1)}
+        for clave, etiqueta in (
+            ('pendientes', 'Pendientes'), ('confirmadas', 'Confirmadas'), ('canceladas', 'Canceladas'),
+        )
+    ]
+    paso = max(1, (total_reservas + 4) // 5)
+    escala = paso * 5
+    comparativa = [
+        {'clave': clave, 'etiqueta': etiqueta, 'cantidad': resumen[clave],
+         'altura': resumen[clave] * 1000 // escala}
+        for clave, etiqueta in (
+            ('citas_hoy', 'Citas de hoy'), ('pendientes', 'Pendientes'),
+            ('confirmadas', 'Confirmadas'), ('canceladas', 'Canceladas'),
+            ('total_reservas', 'Reservas totales'),
+        )
+    ]
     tasa_cancelacion = (
         round(canceladas * 100 / total_reservas, 1)
         if total_reservas else 0
@@ -642,17 +707,16 @@ def vista_administracion(request):
             (valores[indice] for valores in datos.values()),
             default=0,
         )
-        escala = maximo_valor or 1
         return {
             'filas': [
                 {
                     'etiqueta': etiqueta,
                     'cantidad': valores[indice],
-                    'ancho': valores[indice] * 100 // escala,
                 }
                 for etiqueta, valores in datos.items()
             ],
             'hay_datos': bool(maximo_valor),
+            'maximo': maximo_valor,
         }
 
     graficos_demanda = [
@@ -679,11 +743,13 @@ def vista_administracion(request):
     ]
 
     return render(request, 'vista_administracion.html', {
-        'citas_hoy': citas_hoy.count(),
-        'pendientes': reservas.filter(estado='pendiente').count(),
-        'confirmadas': reservas.filter(estado='confirmado').count(),
-        'canceladas': canceladas,
-        'total_reservas': total_reservas,
+        **resumen,
+        'resumen_pagos': resumen_pagos,
+        'estados_grafico': estados_grafico,
+        'fin_pendientes': resumen['pendientes'] * 360 // (total_reservas or 1),
+        'fin_confirmadas': (resumen['pendientes'] + resumen['confirmadas']) * 360 // (total_reservas or 1),
+        'comparativa': comparativa,
+        'marcas_comparativa': range(escala, -1, -paso),
         'clientes_registrados': (
             reservas.values('id_cliente').distinct().count()
             if personal_actual
@@ -710,6 +776,7 @@ def agendar_cita_admin(request):
     hoy = timezone.localdate()
     fecha_param = request.GET.get('fecha')
     cliente_busqueda = request.GET.get('cliente', '').strip()
+    error_filtro = []
     personal_actual = None
     if es_profesional(request.user):
         personal_actual = get_object_or_404(Personal, usuario=request.user)
@@ -721,17 +788,22 @@ def agendar_cita_admin(request):
     except ValueError:
         fecha_seleccionada = hoy
         fecha_param = ''
-        messages.warning(request, 'Selecciona una fecha válida.')
+        error_filtro.append('Selecciona una fecha válida.')
 
     vista = request.GET.get('vista', 'diaria')
     if vista not in {'diaria', 'semanal'}:
         vista = 'diaria'
-    inicio_semana = fecha_seleccionada - timedelta(days=fecha_seleccionada.isoweekday() % 7)
-    inicio_periodo = inicio_semana if vista == 'semanal' else fecha_seleccionada
-    fin_periodo = inicio_periodo + timedelta(days=6 if vista == 'semanal' else 0)
+    ordinal = fecha_seleccionada.toordinal()
+    inicio_semana = ordinal - fecha_seleccionada.isoweekday() % 7
+    inicio_periodo = date.fromordinal(max(1, inicio_semana)) if vista == 'semanal' else fecha_seleccionada
+    fin_periodo = (
+        date.fromordinal(min(date.max.toordinal(), inicio_semana + 6))
+        if vista == 'semanal' else fecha_seleccionada
+    )
 
     query = Reserva.objects.select_related(
         'id_cliente',
+        'id_abono',
         'id_personal',
         'id_personal_servicio__id_servicio',
     )
@@ -746,10 +818,10 @@ def agendar_cita_admin(request):
         ).distinct()
 
     servicio_filtro = request.GET.get('servicio', '').strip()
-    error_filtro = []
     if servicio_filtro:
         if (
-            servicio_filtro.isascii()
+            len(servicio_filtro) <= 10
+            and servicio_filtro.isascii()
             and servicio_filtro.isdecimal()
             and servicios.filter(pk=int(servicio_filtro)).exists()
         ):
@@ -773,7 +845,8 @@ def agendar_cita_admin(request):
     profesional_filtro = request.GET.get('profesional', '').strip()
     if profesional_filtro:
         if (
-            profesional_filtro.isascii()
+            len(profesional_filtro) <= 10
+            and profesional_filtro.isascii()
             and profesional_filtro.isdecimal()
             and profesionales.filter(pk=int(profesional_filtro)).exists()
         ):
@@ -797,14 +870,22 @@ def agendar_cita_admin(request):
         error_filtro.append('Selecciona un estado válido.')
         estado_filtro = ''
 
+    pago_filtro = request.GET.get('pago', '')
+    if pago_filtro in PAGOS_RESERVA:
+        query = query.exclude(estado='cancelado').filter(PAGOS_RESERVA[pago_filtro][1])
+    elif pago_filtro:
+        error_filtro.append('Selecciona un estado de pago válido.')
+        pago_filtro = ''
+
     filtros_activos = bool(
         fecha_param
         or cliente_busqueda
         or servicio_filtro
         or profesional_filtro
         or estado_filtro
+        or pago_filtro
     )
-    if not filtros_activos:
+    if error_filtro or not filtros_activos:
         query = query.none()
 
     asignaciones_query = ServicioPersonal.objects.all()
@@ -815,7 +896,7 @@ def agendar_cita_admin(request):
         hoy - timedelta(days=hoy.isoweekday() % 7) if vista == 'semanal' else fecha_seleccionada
     )
     dias = []
-    for offset in range((fin_periodo - inicio_periodo).days + 1):
+    for offset in range(7 if vista == 'semanal' else 1):
         dia = inicio_disponibilidad + timedelta(days=offset)
         reservas_dia_query = Reserva.objects.filter(
             fecha=dia
@@ -866,6 +947,8 @@ def agendar_cita_admin(request):
         'profesional_filtro': profesional_filtro,
         'estado_filtro': estado_filtro,
         'estados': estados,
+        'pago_filtro': pago_filtro,
+        'opciones_pago': [(clave, etiqueta) for clave, (etiqueta, _) in PAGOS_RESERVA.items()],
         'filtros_activos': filtros_activos,
         'error_filtro': ' '.join(error_filtro),
         'es_profesional_actual': personal_actual is not None,
@@ -912,7 +995,7 @@ def servicios_admin(request):
 @never_cache
 @requiere_rol(es_admin)
 def profesionales_admin(request):
-    profesionales = Personal.objects.select_related('id_rol').order_by('nombre')
+    profesionales = Personal.objects.select_related('id_rol', 'usuario').order_by('nombre')
     paginator = Paginator(profesionales, 10)  # 10 RESULTADOS PAGINA
     page_number = request.GET.get('page') # NUMERO PAGINA
     page_obj = paginator.get_page(page_number)
@@ -974,16 +1057,19 @@ def profesional_crear(request):
 @never_cache
 @requiere_rol(es_admin)
 def profesionales_editar(request, pk):
-    profesional = get_object_or_404(Personal, pk=pk)
+    profesional = get_object_or_404(Personal.objects.select_related('usuario'), pk=pk)
+    usuario = profesional.usuario
+    if usuario and usuario.is_staff and usuario.pk != request.user.pk and not request.user.is_superuser:
+        return render(request, 'acceso_denegado.html', status=403)
     if request.method == 'POST':
         form = PersonalUpdateForm(request.POST, instance= profesional)
         if form.is_valid():
             with transaction.atomic():
                 profesional = form.save()
-            registrar_accion(
-                request.user,
-                f'Se actualizó el profesional "{profesional.nombre}".',
-            )
+                if usuario and 'nombre' in form.changed_data:
+                    usuario.username = profesional.nombre
+                    usuario.save(update_fields=['username'])
+                registrar_accion(request.user, f'Se actualizó el profesional "{profesional.nombre}".')
             messages.success(request, 'El profesional se actualizó correctamente.')
             return redirect('profesionales_admin')
     else:
@@ -998,6 +1084,13 @@ def profesionales_editar(request, pk):
 @requiere_rol(es_admin)
 def profesional_eliminar(request, pk):
     profesional = get_object_or_404(Personal, pk=pk)
+    usuario = profesional.usuario
+    if usuario and (
+        usuario.pk == request.user.pk
+        or usuario.is_superuser
+        or (usuario.is_staff and not request.user.is_superuser)
+    ):
+        return render(request, 'acceso_denegado.html', status=403)
     if request.method == 'GET':
         return render(request, 'forms/profesionales_eliminar.html', {
             'profesional': profesional,
@@ -1020,12 +1113,11 @@ def profesional_eliminar(request, pk):
             id_personal=profesional,
         ).update(id_personal=None)
         profesional.delete()
+        if usuario:
+            usuario.delete()
+        registrar_accion(request.user, f'Se eliminó el profesional "{nombre_profesional}".')
 
     messages.success(request, 'El profesional se eliminó correctamente.')
-    registrar_accion(
-        request.user,
-        f'Se eliminó el profesional "{nombre_profesional}".',
-    )
     return redirect('profesionales_admin')
 
 @never_cache
@@ -1101,14 +1193,16 @@ def servicio_editar(request, pk):
 def editar_cliente(request, pk):
     cliente = get_object_or_404(Cliente, pk=pk)
     if request.method == 'POST':
+        telefono_anterior = cliente.telefono
         form = ClienteUpdateForm(request.POST, instance=cliente)
         if form.is_valid():
             with transaction.atomic():
                 cliente = form.save()
-            registrar_accion(
-                request.user,
-                f'Se actualizó el cliente "{cliente.nombre_c}".',
-            )
+                usuario = cliente.usuario
+                if usuario and cliente.telefono != telefono_anterior and usuario.check_password(telefono_anterior):
+                    usuario.set_password(cliente.telefono)
+                    usuario.save(update_fields=['password'])
+                registrar_accion(request.user, f'Se actualizó el cliente "{cliente.nombre_c}".')
             messages.success(request, 'El cliente se actualizó correctamente.')
             return redirect('clientes_admin')
     else:
@@ -1172,7 +1266,7 @@ def notificaciones_admin(request):
 @never_cache
 @requiere_rol(es_admin)
 def auditoria_admin(request):
-    auditoria = RegistrosAuditoria.objects.order_by('-fecha').select_related('id_personal')
+    auditoria = RegistrosAuditoria.objects.order_by('-fecha', '-pk').select_related('id_personal')
     paginator = Paginator(auditoria, 10)
     page_number = request.GET.get('page')
     page_obj = paginator.get_page(page_number)
@@ -1255,10 +1349,16 @@ def login_cliente(request):
             ).order_by('id_cliente')
             user = None
             for cliente in clientes:
+                clave = password
+                try:
+                    if normalizar_telefono_chileno(password) == normalizar_telefono_chileno(cliente.telefono):
+                        clave = cliente.telefono
+                except ValidationError:
+                    pass
                 user = authenticate(
                     request,
                     username=cliente.usuario.get_username(),
-                    password=password,
+                    password=clave,
                 )
                 if user is not None and not user.is_staff:
                     break
@@ -1288,12 +1388,11 @@ def mi_cuenta(request):
             cliente_actualizado.telefono = telefono_nuevo
             cliente_actualizado.save()
 
-            if cliente.usuario:
-                cliente.usuario.set_password(telefono_nuevo)
-                cliente.usuario.save(update_fields=['password'])
-                update_session_auth_hash(request, cliente.usuario)
-
             if telefono_nuevo != telefono_anterior:
+                if cliente.usuario:
+                    cliente.usuario.set_password(telefono_nuevo)
+                    cliente.usuario.save(update_fields=['password'])
+                    update_session_auth_hash(request, cliente.usuario)
                 messages.success(
                     request,
                     'Datos actualizados correctamente. Tu teléfono y contraseña de acceso se han actualizado.',
@@ -1308,24 +1407,32 @@ def mi_cuenta(request):
 @never_cache
 @user_passes_test(es_cliente, login_url='login_cliente')
 def eliminar_cuenta_cliente(request):
-    cliente = get_object_or_404(Cliente, usuario=request.user)
     if request.method == 'GET':
         return render(request, 'forms/eliminar_cuenta_cliente.html', {
-            'cliente': cliente,
+            'cliente': get_object_or_404(Cliente, usuario=request.user),
         })
     if request.method != 'POST':
         return HttpResponseNotAllowed(['GET', 'POST'])
-    if Reserva.objects.filter(id_cliente=cliente).exists():
-        messages.error(
-            request,
-            'No se puede eliminar esta cuenta porque tiene reservas asociadas. '
-            'Primero gestiona o elimina esas reservas.',
-        )
-        return redirect('mi_cuenta')
-    
+
     with transaction.atomic():
-        if cliente.usuario:
-            cliente.usuario.delete()
-        cliente.delete()
+        cliente = get_object_or_404(Cliente.objects.select_for_update(), usuario=request.user)
+        reservas = Reserva.objects.filter(id_cliente=cliente)
+        if reservas.exclude(estado='cancelado').exists():
+            messages.error(request, 'Cancela tus reservas pendientes o confirmadas antes de eliminar tu cuenta.')
+            return redirect('mi_cuenta')
+
+        usuario = cliente.usuario
+        if reservas.exists():
+            cliente.nombre_c = 'Cuenta eliminada'
+            cliente.telefono = ''
+            cliente.correo = ''
+            cliente.usuario = None
+            cliente.save(update_fields=['nombre_c', 'telefono', 'correo', 'usuario'])
+            cliente.notificaciones.all().delete()
+        else:
+            cliente.delete()
+        usuario.delete()
+
+    logout(request)
     messages.success(request, 'La cuenta se eliminó correctamente.')
     return redirect('home')

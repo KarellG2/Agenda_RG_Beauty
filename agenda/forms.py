@@ -1,11 +1,46 @@
+import re
 from datetime import datetime, timedelta
 
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.db.models import Value
+from django.db.models.functions import Replace
 from django.utils import timezone
 from .models import *
+
+
+FORMATO_TELEFONO_CHILENO = '+56 9 XXXX XXXX'
+
+
+def normalizar_telefono_chileno(telefono):
+    compacto = re.sub(r'[\s-]+', '', telefono)
+    if not re.fullmatch(r'\+?569[0-9]{8}', compacto):
+        raise ValidationError(f'Ingresa un celular chileno con el formato {FORMATO_TELEFONO_CHILENO}.')
+    return '+' + compacto.lstrip('+')
+
+
+def clientes_por_telefono_chileno(telefono):
+    compacto = Replace(Replace(Replace('telefono', Value(' ')), Value('-')), Value('+'))
+    return Cliente.objects.alias(telefono_compacto=compacto).filter(telefono_compacto=telefono[1:])
+
+
+class TelefonoChilenoInput(forms.TextInput):
+    input_type = 'tel'
+
+    def __init__(self, clase):
+        super().__init__(attrs={
+            'class': clase,
+            'autocomplete': 'tel',
+            'placeholder': FORMATO_TELEFONO_CHILENO,
+        })
+
+    def format_value(self, value):
+        valor = super().format_value(value)
+        if valor and re.fullmatch(r'\+?569[0-9]{8}', valor):
+            return f'+56 9 {valor[-8:-4]} {valor[-4:]}'
+        return valor
 
 
 # disponibiilidad horarios
@@ -53,11 +88,13 @@ class ServicioForm(forms.ModelForm):
     )
     duracion_aproximada = forms.IntegerField(
         min_value=1,
+        max_value=480,
         label='Duración aproximada (minutos)',
-        help_text='Tiempo que se reservará en la agenda para este servicio.',
+        help_text='Tiempo que se reservará en la agenda. Máximo 480 minutos (8 horas).',
         error_messages={
             'required': 'Indica la duración aproximada.',
             'min_value': 'La duración debe ser de al menos un minuto.',
+            'max_value': 'La duración no puede superar los 480 minutos (8 horas).',
             'invalid': 'Ingresa una duración válida en minutos.',
         },
         widget=forms.NumberInput(attrs={
@@ -257,7 +294,9 @@ class PersonalForm(forms.ModelForm):
         nombre = self.cleaned_data['nombre'].strip()
         if not nombre:
             raise ValidationError('Ingresa el nombre del profesional.')
-        if get_user_model().objects.filter(username__iexact=nombre).exists():
+        if get_user_model().objects.filter(username__iexact=nombre).exclude(
+            pk=self.instance.usuario_id,
+        ).exists():
             raise ValidationError(
                 'Ya existe un usuario con ese nombre. Ingresa otro nombre.'
             )
@@ -327,9 +366,9 @@ class ReservaForm(forms.ModelForm):
     telefono_cliente = forms.CharField(
         max_length=20,
         label='Ingrese su Teléfono',
-        help_text='Lo usaremos para identificar tu reserva.',
+        help_text=f'Formato de celular chileno {FORMATO_TELEFONO_CHILENO}.',
         error_messages={'required': 'Ingresa tu teléfono.'},
-        widget=forms.TextInput(attrs={'class': 'form-control'}),
+        widget=TelefonoChilenoInput('form-control'),
     )
     correo_cliente = forms.EmailField(
         max_length=100,
@@ -376,7 +415,7 @@ class ReservaForm(forms.ModelForm):
             ),
         }
 
-    def __init__(self, *args, cliente=None, **kwargs):
+    def __init__(self, *args, cliente=None, personal_id=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['fecha'].widget.attrs['min'] = timezone.localdate().isoformat()
         self.fields['id_personal_servicio'].queryset = (
@@ -385,6 +424,10 @@ class ReservaForm(forms.ModelForm):
                 'id_personal',
             ).order_by('id_servicio__nombre_s', 'id_personal__nombre')
         )
+        if personal_id is not None:
+            self.fields['id_personal_servicio'].queryset = (
+                self.fields['id_personal_servicio'].queryset.filter(id_personal_id=personal_id)
+            )
         if cliente:
             for field_name, value in (
                 ('nombre_cliente', cliente.nombre_c),
@@ -417,6 +460,12 @@ class ReservaForm(forms.ModelForm):
                 'Ese profesional ya tiene una cita en ese horario.',
             )
         return cleaned_data
+
+    def clean_telefono_cliente(self):
+        telefono = self.cleaned_data['telefono_cliente']
+        if self.fields['telefono_cliente'].disabled:
+            return telefono
+        return normalizar_telefono_chileno(telefono)
 
 
 class ReservaClienteForm(ReservaForm):
@@ -453,18 +502,22 @@ class ReservaClienteForm(ReservaForm):
             'Selecciona un servicio ofrecido por el profesional elegido.'
         )
 
+        self.servicios_disponibles = self.fields['id_personal_servicio'].queryset
         profesional_id = self.data.get('profesional', '')
-        if profesional_id.isascii() and profesional_id.isdecimal():
+        if len(profesional_id) <= 10 and profesional_id.isascii() and profesional_id.isdecimal():
             self.fields['id_personal_servicio'].queryset = (
-                self.fields['id_personal_servicio'].queryset.filter(
-                    id_personal_id=int(profesional_id),
-                )
+                self.servicios_disponibles.filter(id_personal_id=int(profesional_id))
             )
 
     def clean(self):
         cleaned_data = super().clean()
         profesional = cleaned_data.get('profesional')
         servicio = cleaned_data.get('id_personal_servicio')
+        fecha = cleaned_data.get('fecha')
+        hora = cleaned_data.get('hora')
+        ahora = timezone.localtime()
+        if fecha == ahora.date() and hora and datetime.strptime(hora, '%H:%M').time() <= ahora.time():
+            self.add_error('hora', 'Elige una hora futura.')
         if profesional and servicio and servicio.id_personal_id != profesional.pk:
             self.add_error(
                 'id_personal_servicio',
@@ -509,7 +562,7 @@ class ReagendarReservaForm(forms.ModelForm):
         if not self.is_bound:
             self.fields['hora'].choices = [
                 ('', 'Selecciona una hora'),
-                *horarios_para_reagendar(self.instance, self.instance.fecha),
+                *horarios_para_servicio(self.instance.id_personal_servicio, self.instance.fecha, self.instance),
             ]
 
     def clean(self):
@@ -529,19 +582,22 @@ class ReagendarReservaForm(forms.ModelForm):
         return datos
 
 
-def horarios_para_reagendar(reserva, fecha):
+def horarios_para_servicio(servicio, fecha, excluir_reserva=None):
     ahora = timezone.localtime()
     if fecha < ahora.date():
         return []
-    ocupadas = list(
-        Reserva.objects.filter(id_personal_id=reserva.id_personal_id, fecha=fecha)
-        .exclude(estado='cancelado').exclude(pk=reserva.pk).select_related('id_personal_servicio')
+    ocupadas = (
+        Reserva.objects.filter(id_personal_id=servicio.id_personal_id, fecha=fecha)
+        .exclude(estado='cancelado').select_related('id_personal_servicio')
     )
+    if excluir_reserva is not None:
+        ocupadas = ocupadas.exclude(pk=excluir_reserva.pk)
+    ocupadas = list(ocupadas)
     horarios = []
     for valor, etiqueta in HORARIOS_DISPONIBLES:
         hora = datetime.strptime(valor, '%H:%M').time()
         if (fecha, hora) > (ahora.date(), ahora.time()) and not reserva_se_superpone(
-            reserva.id_personal_servicio, fecha, hora, reservas_existentes=ocupadas,
+            servicio, fecha, hora, reservas_existentes=ocupadas,
         ):
             horarios.append((valor, etiqueta))
     return horarios
@@ -592,7 +648,7 @@ class ClienteUpdateForm(forms.ModelForm):
         }
         widgets = {
             'nombre_c': forms.TextInput(attrs={'class': 'form-control'}),
-            'telefono': forms.TextInput(attrs={'class': 'form-control'}),
+            'telefono': TelefonoChilenoInput('form-control'),
             'correo': forms.EmailInput(attrs={'class': 'form-control'}),
         }
 
@@ -603,12 +659,16 @@ class ClienteUpdateForm(forms.ModelForm):
         return correo
 
     def clean_telefono(self):
-        telefono = self.cleaned_data.get('telefono').strip()
-        if Cliente.objects.filter(telefono=telefono).exclude(pk=self.instance.pk).exists():
+        telefono = normalizar_telefono_chileno(self.cleaned_data['telefono'])
+        if clientes_por_telefono_chileno(telefono).exclude(pk=self.instance.pk).exists():
             raise ValidationError('Este teléfono ya está en uso')
         return telefono
 
 class PersonalUpdateForm(PersonalForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields.pop('password')
+
     class Meta:
         model = Personal
         fields = [

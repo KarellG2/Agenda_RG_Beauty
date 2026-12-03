@@ -4,7 +4,7 @@
 {% block title %}{% if reagendar %}Reagendar cita{% else %}Editar reserva{% endif %} | RG Beauty{% endblock %}
 {% block page_styles %}
 <link rel="stylesheet" href="{% static 'agendar-cliente.css' %}">
-{% if reagendar %}<script src="{% static 'reagendar-cita.js' %}" defer></script>{% endif %}
+{% if reagendar %}<script src="{% static 'reagendar-cita.js' %}?v=2" defer></script>{% endif %}
 {% endblock %}
 {% block topbar %}{% if es_admin %}{% include "admin_navbar.html" with active_page="agenda" %}{% endif %}{% endblock %}
 
@@ -30,7 +30,7 @@
                 <p>Selecciona «Confirmado» solo después de verificar el pago.</p>
             {% endif %}
         {% endif %}
-        <form class="reserva-form reserva-edicion" method="post"{% if reagendar %} data-reagendar{% endif %}>
+        <form class="reserva-form reserva-edicion" method="post"{% if reagendar %} data-horarios{% endif %}>
             {% csrf_token %}
             {% if form.non_field_errors %}<div class="alert alert-danger" role="alert">{{ form.non_field_errors }}</div>{% endif %}
             {% for field in form %}

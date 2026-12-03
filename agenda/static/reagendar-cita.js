@@ -1,6 +1,8 @@
-const formulario = document.querySelector('[data-reagendar]');
+const formulario = document.querySelector('[data-horarios]');
 const fecha = formulario.elements.fecha;
 const hora = formulario.elements.hora;
+const servicio = formulario.elements.namedItem('id_personal_servicio');
+const profesional = formulario.elements.namedItem('profesional');
 const estado = formulario.querySelector('#estado-horarios');
 const guardar = formulario.querySelector('button[type="submit"]');
 let consulta;
@@ -15,11 +17,15 @@ async function actualizarHorarios(conservarHora = false) {
     hora.disabled = true;
     guardar.disabled = true;
     estado.textContent = '';
-    if (!fecha.value) return;
+    if (!fecha.value || (servicio && !servicio.value)) {
+        estado.textContent = servicio ? 'Elige un servicio y una fecha para ver los horarios.' : '';
+        return;
+    }
 
     estado.textContent = 'Buscando horarios disponibles…';
     const url = new URL(window.location.href);
     url.searchParams.set('horarios', fecha.value);
+    if (servicio) url.searchParams.set('servicio', servicio.value);
     try {
         const respuesta = await fetch(url, {signal: solicitud.signal});
         if (!respuesta.ok) throw new Error();
@@ -39,4 +45,6 @@ async function actualizarHorarios(conservarHora = false) {
 }
 
 fecha.addEventListener('change', () => actualizarHorarios());
+servicio?.addEventListener('change', () => actualizarHorarios());
+profesional?.addEventListener('change', () => actualizarHorarios());
 actualizarHorarios(true);

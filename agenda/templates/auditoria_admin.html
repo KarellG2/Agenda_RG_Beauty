@@ -22,7 +22,7 @@
             {% for registro in registros_auditoria %}
                 <p>
                     {{ registro.accion }}
-                    {% if registro.id_personal %} · {{ registro.id_personal.nombre }}{% else %} · Profesional eliminado{% endif %} · {{ registro.fecha|date:"d-m-Y, H:i" }}
+                    {% if registro.id_personal %} · {{ registro.id_personal.nombre }}{% endif %} · {{ registro.fecha|date:"d-m-Y, H:i" }}
                 </p>
             {% endfor %}
             {% else %}
@@ -30,8 +30,17 @@
             {% endif %}
         </div>
 
-        <h2 class="admin-subsection-title session-actions-title">Acciones de esta sesión</h2>
-        <div class="admin-card admin-empty-state" role="status">Todavía no se han realizado cambios en esta sesión.</div>
+        {% if registros_auditoria.has_other_pages %}
+            <nav class="pagination" aria-label="Páginas de auditoría">
+                {% if registros_auditoria.has_previous %}
+                    <a class="btn-outline" href="?page={{ registros_auditoria.previous_page_number }}">Anterior</a>
+                {% endif %}
+                <span>Página {{ registros_auditoria.number }} de {{ registros_auditoria.paginator.num_pages }}</span>
+                {% if registros_auditoria.has_next %}
+                    <a class="btn-outline" href="?page={{ registros_auditoria.next_page_number }}">Siguiente</a>
+                {% endif %}
+            </nav>
+        {% endif %}
     </section>
 </div>
 {% endblock %}

@@ -1,19 +1,23 @@
 import hashlib
 import hmac
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
+from threading import Barrier
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.test import TestCase, override_settings
+from django.db import connection, connections
+from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from .forms import PersonalForm
+from .forms import PersonalForm, ReservaClienteForm
 from .models import (
     Cliente,
     CategoriaServicio,
     Etiqueta,
+    PagoAbono,
     Personal,
     Reserva,
     RegistrosAuditoria,
@@ -72,6 +76,30 @@ class ServicioAdminTests(TestCase):
         self.assertEqual(asignacion.duracion_aproximada, 45)
         self.assertEqual(asignacion.precio, 18000)
 
+    def test_crear_y_editar_servicio_rechaza_duraciones_mayores_al_limite(self):
+        datos = {
+            'nombre_s': 'Manicure',
+            'descripcion': 'Servicio de prueba',
+            'categoria': CategoriaServicio.objects.create(nombre='Cuidado de uñas').pk,
+            'personal': self.personal.pk,
+            'precio': '18000',
+        }
+        crear = reverse('servicio_crear')
+        mensaje = 'La duración no puede superar los 480 minutos (8 horas).'
+        respuesta = self.client.post(crear, {**datos, 'duracion_aproximada': 3423})
+        self.assertContains(respuesta, mensaje)
+        self.assertFalse(Servicio.objects.filter(nombre_s=datos['nombre_s']).exists())
+        self.assertRedirects(
+            self.client.post(crear, {**datos, 'duracion_aproximada': 480}),
+            reverse('servicios_admin'),
+        )
+        asignacion = ServicioPersonal.objects.get(id_servicio__nombre_s=datos['nombre_s'])
+        editar = reverse('servicio_editar', args=[asignacion.id_servicio_id])
+        respuesta = self.client.post(editar, {**datos, 'duracion_aproximada': 481})
+        self.assertContains(respuesta, mensaje)
+        asignacion.refresh_from_db()
+        self.assertEqual(asignacion.duracion_aproximada, 480)
+
     def test_formulario_creacion_muestra_campos_y_es_espanol(self):
         response = self.client.get(reverse('servicio_crear'))
 
@@ -126,12 +154,65 @@ class ServicioAdminTests(TestCase):
         })
         self.assertTrue(
             RegistrosAuditoria.objects.filter(
-                accion='Se creó el rol "Rol auditado".',
+                accion='Se creó el rol "Rol auditado". · Usuario: administradora',
                 id_personal=None,
             ).exists()
         )
         formulario_servicio = self.client.get(reverse('servicio_crear'))
         self.assertContains(formulario_servicio, 'Nueva profesional')
+
+    def test_profesional_se_puede_editar_sin_cambiar_la_clave_y_eliminar_su_acceso(self):
+        usuario = get_user_model().objects.create_user(username=self.personal.nombre, password='Clave!1234')
+        self.personal.usuario = usuario
+        self.personal.save(update_fields=['usuario'])
+        editar = reverse('profesionales_editar', args=[self.personal.pk])
+        datos = {
+            'nombre': self.personal.nombre,
+            'credenciales': 'Formación actualizada',
+            'años_experiencia': 4,
+            'id_rol': self.personal.id_rol_id,
+        }
+        self.assertNotContains(self.client.get(editar), 'type="password"')
+        self.assertRedirects(self.client.post(editar, datos), reverse('profesionales_admin'))
+        self.personal.refresh_from_db()
+        self.assertEqual(self.personal.credenciales, datos['credenciales'])
+        self.assertRedirects(
+            self.client.post(editar, {**datos, 'nombre': 'Profesional actualizado'}),
+            reverse('profesionales_admin'),
+        )
+        usuario.refresh_from_db()
+        self.assertEqual(usuario.username, 'Profesional actualizado')
+        self.assertTrue(usuario.check_password('Clave!1234'))
+        auditoria = self.client.get(reverse('auditoria_admin'))
+        self.assertContains(auditoria, 'Se actualizó el profesional &quot;Profesional actualizado&quot;.')
+
+        self.assertRedirects(
+            self.client.post(reverse('profesionales_eliminar', args=[self.personal.pk])),
+            reverse('profesionales_admin'),
+        )
+        self.assertFalse(get_user_model().objects.filter(pk=usuario.pk).exists())
+        self.assertContains(self.client.get(reverse('auditoria_admin')), 'Se eliminó el profesional')
+
+    def test_administrador_no_puede_editar_ni_eliminar_al_superusuario(self):
+        superior = get_user_model().objects.create_superuser(username='supervisor')
+        for ruta in ('profesionales_editar', 'profesionales_eliminar'):
+            with self.subTest(ruta=ruta):
+                response = self.client.post(reverse(ruta, args=[superior.personal.pk]))
+                self.assertEqual(response.status_code, 403)
+
+    def test_auditoria_permite_consultar_registros_anteriores(self):
+        for indice in range(11):
+            RegistrosAuditoria.objects.create(accion=f'Acción de prueba {indice:02}', id_personal=self.personal)
+        auditoria = reverse('auditoria_admin')
+        primera = self.client.get(auditoria)
+        self.assertContains(primera, 'Acción de prueba 10')
+        self.assertNotContains(primera, 'Acción de prueba 00')
+        self.assertContains(primera, 'href="?page=2"')
+        segunda = self.client.get(auditoria, {'page': 2})
+        self.assertContains(segunda, 'Acción de prueba 00')
+        self.assertContains(segunda, 'href="?page=1"')
+        self.client.logout()
+        self.assertRedirects(self.client.get(auditoria), f'{reverse("login")}?next={auditoria}')
 
     def test_crear_rol_permite_luego_crear_profesional_con_ese_rol(self):
         response_rol = self.client.post(reverse('rol_crear'), {
@@ -586,6 +667,77 @@ class ClienteReservaTests(TestCase):
             f'{reverse("login_cliente")}?next={reverse("mi_cuenta")}',
         )
 
+    def test_editar_nombre_y_correo_en_mi_cuenta_conserva_la_clave(self):
+        usuario = self.cliente.usuario
+        clave_original = usuario.password
+        datos = {
+            'nombre_c': 'Nombre actualizado',
+            'telefono': self.cliente.telefono,
+            'correo': 'actualizado@example.invalid',
+        }
+        self.assertRedirects(self.client.post(reverse('mi_cuenta'), datos), reverse('mi_cuenta'))
+        usuario.refresh_from_db()
+        self.cliente.refresh_from_db()
+        self.assertEqual(usuario.password, clave_original)
+        self.assertEqual((self.cliente.nombre_c, self.cliente.correo), (datos['nombre_c'], datos['correo']))
+
+    def test_editar_telefono_desde_administracion_actualiza_el_acceso_del_cliente(self):
+        self.cliente.usuario.set_password(self.cliente.telefono)
+        self.cliente.usuario.save(update_fields=['password'])
+        admin = get_user_model().objects.create_user(username='gestion-clientes', is_staff=True)
+        self.client.force_login(admin)
+        response = self.client.post(reverse('editar_cliente', args=[self.cliente.pk]), {
+            'nombre_c': self.cliente.nombre_c,
+            'telefono': '+56 9 4444 5555',
+            'correo': self.cliente.correo,
+        })
+        self.assertRedirects(response, reverse('clientes_admin'))
+        self.cliente.refresh_from_db()
+        self.assertEqual(self.cliente.telefono, '+56944445555')
+        self.assertTrue(self.cliente.usuario.check_password('+56944445555'))
+
+    def test_cliente_puede_eliminar_cuenta_con_citas_canceladas(self):
+        usuario_id = self.cliente.usuario_id
+        abono = PagoAbono.objects.create(valor=3600, fecha=timezone.localdate(), simulado=True)
+        cita = Reserva.objects.create(
+            id_cliente=self.cliente,
+            id_personal=self.asignacion.id_personal,
+            id_personal_servicio=self.asignacion,
+            fecha=timezone.localdate() + timedelta(days=1),
+            hora='10:00',
+            estado='cancelado',
+            id_abono=abono,
+        )
+        url = reverse('eliminar_cuenta_cliente')
+        self.assertContains(self.client.get(url), '¿Desea eliminar su cuenta?')
+        self.assertRedirects(self.client.post(url), reverse('home'))
+        self.assertFalse(get_user_model().objects.filter(pk=usuario_id).exists())
+        self.assertNotIn('_auth_user_id', self.client.session)
+        self.cliente.refresh_from_db()
+        self.assertEqual((self.cliente.nombre_c, self.cliente.telefono, self.cliente.correo),
+                         ('Cuenta eliminada', '', ''))
+        self.assertIsNone(self.cliente.usuario_id)
+        cita.refresh_from_db()
+        self.assertEqual((cita.estado, cita.id_abono_id), ('cancelado', abono.pk))
+
+    def test_cliente_no_puede_eliminar_cuenta_con_citas_pendientes_o_confirmadas(self):
+        cita = Reserva.objects.create(
+            id_cliente=self.cliente,
+            id_personal=self.asignacion.id_personal,
+            id_personal_servicio=self.asignacion,
+            fecha=timezone.localdate() + timedelta(days=1),
+            hora='10:00',
+        )
+        url = reverse('eliminar_cuenta_cliente')
+        for estado in ('pendiente', 'confirmado'):
+            with self.subTest(estado=estado):
+                cita.estado = estado
+                cita.save(update_fields=['estado'])
+                response = self.client.post(url, follow=True)
+                self.assertRedirects(response, reverse('mi_cuenta'))
+                self.assertContains(response, 'Cancela tus reservas pendientes o confirmadas')
+                self.assertTrue(get_user_model().objects.filter(pk=self.cliente.usuario_id).exists())
+
     def test_cliente_sin_cuenta_se_crea_automaticamente_al_reservar(self):
         self.client.logout()
         response = self.client.post(reverse('agendar_cita'), {
@@ -641,6 +793,33 @@ class ClienteReservaTests(TestCase):
         self.assertContains(response, 'La fecha de la cita no puede estar en el pasado.')
         self.assertFalse(Reserva.objects.exists())
 
+    def test_agendamiento_muestra_solo_horas_libres_y_rechaza_horas_que_ya_pasaron(self):
+        url = reverse('agendar_cita')
+        fecha = timezone.localdate() + timedelta(days=1)
+        Reserva.objects.create(
+            id_cliente=self.cliente,
+            id_personal=self.asignacion.id_personal,
+            id_personal_servicio=self.asignacion,
+            fecha=fecha,
+            hora='10:00',
+        )
+        response = self.client.get(url, {'servicio': self.asignacion.pk, 'horarios': fecha.isoformat()})
+        horarios = dict(response.json()['horarios'])
+        self.assertIn('09:00', horarios)
+        self.assertNotIn('10:00', horarios)
+        self.assertEqual(self.client.put(url).status_code, 405)
+
+        ahora = timezone.localtime().replace(hour=13, minute=0)
+        with patch('agenda.forms.timezone.localtime', return_value=ahora):
+            response = self.client.post(url, {
+                'profesional': self.asignacion.id_personal_id,
+                'id_personal_servicio': self.asignacion.pk,
+                'fecha': ahora.date().isoformat(),
+                'hora': '09:00',
+            })
+        self.assertContains(response, 'Elige una hora futura.')
+        self.assertEqual(Reserva.objects.count(), 1)
+
     def test_formulario_cliente_muestra_servicios_y_no_muestra_etiquetas(self):
         response = self.client.get(reverse('agendar_cita'))
 
@@ -690,9 +869,11 @@ class ClienteReservaTests(TestCase):
             response,
             'Selecciona un servicio ofrecido por el profesional elegido.',
         )
+        self.assertContains(response, f'data-profesional="{otro_profesional.pk}"')
         self.assertFalse(Reserva.objects.exists())
 
 
+@override_settings(MERCADO_PAGO_ACTIVO=False)
 class ReservaCrudTests(TestCase):
     def setUp(self):
         user = get_user_model().objects.create_user(
@@ -743,6 +924,22 @@ class ReservaCrudTests(TestCase):
         self.assertContains(response, 'Profesional CRUD')
         self.assertNotContains(response, 'Etiquetas')
         self.assertNotContains(response, 'Cliente frecuente')
+
+    def test_filtros_de_mis_citas_funcionan_y_admiten_entradas_invalidas(self):
+        url = reverse('ver_citas_cliente')
+        servicio = self.asignacion.id_servicio_id
+        for filtros in (
+            {'q': 'Manicure'},
+            {'q': 'Profesional'},
+            {'servicio': servicio},
+            {'q': 'Manicure', 'servicio': servicio},
+        ):
+            response = self.client.get(url, filtros)
+            self.assertEqual(list(response.context['citas']), [self.reserva])
+        for filtros in ({'q': 'sin coincidencia'}, {'servicio': '9' * 5000}):
+            response = self.client.get(url, filtros)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(list(response.context['citas']), [])
         self.assertTrue(self.reserva.etiquetas.filter(pk=self.etiqueta.pk).exists())
 
     def test_editar_reserva_muestra_la_fecha_actual_en_el_formulario(self):
@@ -844,6 +1041,17 @@ class ReservaCrudTests(TestCase):
         self.assertNotContains(cancelacion, 'reembolso')
         self.reserva.refresh_from_db()
         self.assertEqual(self.reserva.estado, 'cancelado')
+
+    def test_admin_puede_eliminar_reserva_y_deja_rastro_en_auditoria(self):
+        admin = get_user_model().objects.create_user(username='gestion-reservas', is_staff=True)
+        self.client.force_login(admin)
+        eliminar = reverse('reserva_eliminar', args=[self.reserva.pk])
+        self.assertEqual(self.client.get(eliminar).status_code, 200)
+        self.assertTrue(Reserva.objects.filter(pk=self.reserva.pk).exists())
+        response = self.client.post(eliminar)
+        self.assertRedirects(response, reverse('agendar_cita_admin'))
+        self.assertFalse(Reserva.objects.filter(pk=self.reserva.pk).exists())
+        self.assertContains(self.client.get(reverse('auditoria_admin')), 'Se eliminó la reserva')
 
     def test_abono_simulado_confirma_y_permite_reagendar_y_cancelar(self):
         pagar = reverse('pagar_cita_cliente')
@@ -1009,6 +1217,58 @@ class ReservaCrudTests(TestCase):
         self.assertEqual(self.reserva.id_abono_id, abono_id)
 
 
+class ReservaConcurrenciaTests(TransactionTestCase):
+    def test_mysql_rechaza_dos_reservas_simultaneas_para_el_mismo_horario(self):
+        if connection.vendor != 'mysql':
+            self.skipTest('Se requiere MySQL para comprobar el bloqueo de fila.')
+
+        personal = Personal.objects.create(
+            nombre='Profesional de prueba', credenciales='', años_experiencia=1,
+            id_rol=Rol.objects.create(nombre_rol='Rol de prueba', descripcion=''),
+        )
+        asignacion = ServicioPersonal.objects.create(
+            id_personal=personal,
+            id_servicio=Servicio.objects.create(nombre_s='Servicio de prueba', descripcion=''),
+            duracion_aproximada=60,
+            precio=5000,
+        )
+        fecha = timezone.localdate() + timedelta(days=1)
+        datos = {
+            'profesional': personal.pk,
+            'id_personal_servicio': asignacion.pk,
+            'fecha': fecha.isoformat(),
+            'hora': '10:00',
+        }
+        barrera = Barrier(2, timeout=10)
+        validar = ReservaClienteForm.is_valid
+
+        def validar_en_paralelo(formulario):
+            valido = validar(formulario)
+            barrera.wait()
+            return valido
+
+        def reservar(indice):
+            try:
+                return Client().post(reverse('agendar_cita'), {
+                    **datos,
+                    'nombre_cliente': f'Cliente de prueba {indice}',
+                    'telefono_cliente': f'+56 9 1234 567{indice}',
+                    'correo_cliente': f'cliente{indice}@example.invalid',
+                })
+            finally:
+                connections.close_all()
+
+        with patch.object(ReservaClienteForm, 'is_valid', validar_en_paralelo):
+            with ThreadPoolExecutor(max_workers=2) as hilos:
+                respuestas = list(hilos.map(reservar, (1, 2), timeout=20))
+        self.assertCountEqual([respuesta.status_code for respuesta in respuestas], [200, 302])
+        rechazada = next(respuesta for respuesta in respuestas if respuesta.status_code == 200)
+        self.assertContains(rechazada, 'Ese profesional ya tiene una cita en ese horario.')
+        self.assertEqual(Reserva.objects.filter(
+            id_personal=personal, fecha=fecha, hora='10:00',
+        ).exclude(estado='cancelado').count(), 1)
+
+
 class AdminLiveDataTests(TestCase):
     def setUp(self):
         self.admin = get_user_model().objects.create_user(
@@ -1052,13 +1312,33 @@ class AdminLiveDataTests(TestCase):
         response = self.client.get(reverse('vista_administracion'))
 
         self.assertContains(response, 'Citas de hoy')
-        self.assertContains(response, 'Clientes registrados')
-        self.assertContains(response, 'Profesionales')
-        self.assertContains(response, 'Servicios')
         self.assertContains(response, '1')
+        self.assertNotContains(response, 'Indicadores operacionales')
         self.assertNotContains(response, 'DATOS DE DEMOSTRACIÓN')
         self.assertNotContains(response, '68 %')
         self.assertNotContains(response, '4,5 h')
+
+    def test_administracion_renderiza_las_vistas_de_gestion(self):
+        servicio = self.reserva.id_personal_servicio.id_servicio_id
+        rutas = {
+            'clientes_admin': None,
+            'editar_cliente': self.cliente.pk,
+            'profesionales_admin': None,
+            'profesional_crear': None,
+            'profesionales_editar': self.personal.pk,
+            'profesionales_eliminar': self.personal.pk,
+            'rol_crear': None,
+            'servicios_admin': None,
+            'servicio_crear': None,
+            'servicio_editar': servicio,
+            'servicio_eliminar': servicio,
+            'categoria_servicio_crear': None,
+            'auditoria_admin': None,
+            'notificaciones_admin': None,
+        }
+        for ruta, pk in rutas.items():
+            with self.subTest(ruta=ruta):
+                self.assertEqual(self.client.get(reverse(ruta, args=[pk] if pk is not None else None)).status_code, 200)
 
     def test_dashboard_muestra_graficos_de_demanda_y_estado_vacio(self):
         response = self.client.get(reverse('vista_administracion'))
@@ -1070,10 +1350,64 @@ class AdminLiveDataTests(TestCase):
         self.assertTrue(graficos[0]['hay_datos'])
         self.assertFalse(graficos[1]['hay_datos'])
         self.assertContains(response, 'Reservas por horario')
+        self.assertContains(response, 'dashboard-demand-series')
+        self.assertContains(response, '<meter min="0" max="1" value="1" aria-hidden="true"></meter>', html=True)
+        self.assertNotContains(response, '<rect')
         self.assertContains(response, 'Cancelaciones por día de la semana')
         self.assertNotContains(response, 'Horario más reservado')
         self.assertNotContains(response, 'Día con más reservas')
         self.assertContains(response, 'Todavía no hay datos para este gráfico.')
+
+    def test_dashboard_graficos_y_filtros_distinguen_los_estados_de_pago(self):
+        casos = [
+            ('abono', 'abono', 5000, 0, 25000, 'pendiente'),
+            ('abono', '', 5000, 0, None, 'confirmado'),
+            ('pagado', 'abono', 5000, 20000, 25000, 'confirmado'),
+            ('pagado', 'total', 25000, 0, 25000, 'confirmado'),
+            ('cancelado', 'abono', 5000, 0, 25000, 'cancelado'),
+        ]
+        esperadas = {'sin_pago': [self.reserva], 'abono': [], 'pagado': []}
+        for indice, (grupo, modalidad, monto, saldo, precio, estado) in enumerate(casos, start=1):
+            pago = PagoAbono.objects.create(
+                valor=monto, saldo_pagado=saldo, fecha=self.reserva.fecha, simulado=True,
+            )
+            cita = Reserva.objects.create(
+                id_cliente=self.cliente,
+                id_personal=self.personal,
+                id_personal_servicio=self.reserva.id_personal_servicio,
+                fecha=self.reserva.fecha + timedelta(days=indice),
+                hora='10:00',
+                id_abono=pago,
+                modalidad_pago=modalidad,
+                precio_acordado=precio,
+                estado=estado,
+            )
+            if grupo in esperadas:
+                esperadas[grupo].append(cita)
+
+        response = self.client.get(reverse('vista_administracion'))
+        self.assertContains(response, 'Estado de las reservas')
+        self.assertContains(response, 'Comparativa de reservas')
+        self.assertEqual([fila['cantidad'] for fila in response.context['estados_grafico']], [1, 4, 1])
+        self.assertEqual([fila['cantidad'] for fila in response.context['comparativa']], [1, 1, 4, 1, 6])
+        agenda = reverse('agendar_cita_admin')
+        for grupo, citas in esperadas.items():
+            with self.subTest(grupo=grupo):
+                self.assertEqual(response.context[grupo], len(citas))
+                self.assertContains(response, f'href="{agenda}?pago={grupo}"')
+                filtrada = self.client.get(agenda, {'pago': grupo})
+                self.assertCountEqual(filtrada.context['reservas'], citas)
+
+        response = self.client.get(agenda, {
+            'vista': 'diaria',
+            'fecha': self.reserva.fecha.isoformat(),
+            'cliente': 'real',
+            'servicio': self.reserva.id_personal_servicio.id_servicio_id,
+            'profesional': self.personal.pk,
+            'estado': 'confirmado',
+            'pago': 'sin_pago',
+        })
+        self.assertEqual(list(response.context['reservas']), [self.reserva])
 
     def test_admin_agenda_muestra_citas_y_servicios_reales(self):
         response = self.client.get(reverse('agendar_cita_admin'), {'fecha': self.reserva.fecha.isoformat()})
@@ -1152,6 +1486,21 @@ class AdminLiveDataTests(TestCase):
             'Selecciona un profesional que entregue el servicio elegido.',
         )
         self.assertEqual(list(response.context['reservas']), [])
+
+    def test_agenda_rechaza_filtros_invalidos_sin_resultados_parciales(self):
+        agenda = reverse('agendar_cita_admin')
+        for filtros in (
+            {'fecha': 'invalida'},
+            {'profesional': '9' * 5000},
+            {'servicio': '9' * 5000},
+            {'estado': 'invalido'},
+            {'pago': 'invalido'},
+        ):
+            response = self.client.get(agenda, {'cliente': self.cliente.nombre_c, **filtros})
+            self.assertContains(response, 'Corrige los filtros indicados')
+            self.assertEqual(list(response.context['reservas']), [])
+        response = self.client.get(agenda, {'vista': 'semanal', 'fecha': '9999-12-31'})
+        self.assertEqual(response.status_code, 200)
 
     def test_disponibilidad_semanal_muestra_la_semana_actual_al_filtrar_otra_fecha(self):
         hoy = timezone.localdate()
@@ -1442,6 +1791,20 @@ class AdminLoginRedirectTests(TestCase):
         )
         self.assertEqual(other_detail.status_code, 403)
 
+        editar = reverse('reserva_editar', args=[reserva.pk])
+        opciones = self.client.get(editar).context['form'].fields['id_personal_servicio'].queryset
+        self.assertEqual(list(opciones), [asignacion])
+        datos = {'fecha': reserva.fecha.isoformat(), 'hora': '11:00'}
+        response = self.client.post(editar, {**datos, 'id_personal_servicio': otra_asignacion.pk})
+        self.assertTrue(response.context['form'].has_error('id_personal_servicio'))
+        reserva.refresh_from_db()
+        self.assertEqual((reserva.id_personal_id, reserva.id_personal_servicio_id), (personal.pk, asignacion.pk))
+        self.assertEqual(reserva.hora.strftime('%H:%M'), '09:00')
+        self.assertRedirects(
+            self.client.post(editar, {**datos, 'id_personal_servicio': asignacion.pk}),
+            reverse('reserva_detalle', args=[reserva.pk]),
+        )
+
     def test_profesional_sin_permisos_accede_al_panel_sin_eliminar(self):
         rol = Rol.objects.create(
             nombre_rol='Estilista',
@@ -1585,7 +1948,7 @@ class ClienteAccountTests(TestCase):
         return self.client.post(reverse('agendar_cita'), data)
 
     def test_reserva_crea_cuenta_cliente_y_deja_sesion_iniciada(self):
-        response = self.reservar()
+        response = self.reservar(telefono_cliente='56 9 1234 5678')
 
         cliente = Cliente.objects.get(correo='cliente@example.com')
         user = cliente.usuario
@@ -1604,11 +1967,31 @@ class ClienteAccountTests(TestCase):
 
         response = self.client.post(reverse('login_cliente'), {
             'nombre': 'Cliente de prueba',
-            'password': '+56912345678',
+            'password': '+56 9 1234 5678',
         })
 
         self.assertRedirects(response, reverse('agendar_cita'))
         self.assertTrue(self.client.session.get('_auth_user_id'))
+
+    def test_reserva_rechaza_telefonos_sin_prefijo_chileno_o_con_digitos_faltantes(self):
+        for telefono in ('+54 9 1234 5678', '+56 9 1234 567', '+56 2 1234 5678'):
+            with self.subTest(telefono=telefono):
+                response = self.reservar(telefono_cliente=telefono)
+                self.assertContains(response, 'Ingresa un celular chileno con el formato')
+                self.assertFalse(Reserva.objects.exists())
+
+    def test_reserva_reconoce_el_mismo_telefono_guardado_con_otro_formato(self):
+        usuario = get_user_model().objects.create_user(username='cliente-anterior', password='56912345678')
+        cliente = Cliente.objects.create(
+            usuario=usuario,
+            nombre_c='Cliente de prueba',
+            telefono='56912345678',
+            correo='cliente@example.com',
+        )
+        response = self.reservar(telefono_cliente='+56 9 1234 5678')
+        self.assertRedirects(response, reverse('ver_citas_cliente'))
+        self.assertEqual(Cliente.objects.count(), 1)
+        self.assertEqual(Reserva.objects.get().id_cliente, cliente)
 
     def test_login_con_nombre_repetido_valida_el_telefono_de_la_cuenta(self):
         self.reservar()
