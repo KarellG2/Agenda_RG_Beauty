@@ -2,6 +2,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Lower, NullIf, Replace, Trim
 from django.utils import timezone
 
 
@@ -12,6 +13,25 @@ class Cliente(models.Model):
     nombre_c = models.CharField(max_length=100)
     telefono = models.CharField(max_length=20)
     correo = models.EmailField(max_length=150)
+    telefono_identidad = models.GeneratedField(
+        expression=NullIf(
+            Replace(Replace(Replace('telefono', models.Value(' ')), models.Value('-')), models.Value('+')),
+            models.Value(''),
+        ),
+        output_field=models.CharField(max_length=20),
+        max_length=20,
+        db_persist=True,
+        null=True,
+        unique=True,
+    )
+    correo_identidad = models.GeneratedField(
+        expression=NullIf(Lower(Trim('correo')), models.Value('')),
+        output_field=models.CharField(max_length=150),
+        max_length=150,
+        db_persist=True,
+        null=True,
+        unique=True,
+    )
     usuario = models.OneToOneField(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

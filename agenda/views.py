@@ -15,7 +15,7 @@ from django.contrib.auth import (
 from django.contrib.auth.decorators import user_passes_test
 from django.db.models import Count, F, Max, Min, Q
 from django.db.models.functions import ExtractWeekDay
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -498,78 +498,26 @@ def agendar_cita(request):
                     return render(request, 'agendar_cita_cliente.html', {'form': form})
                 if cliente is None:
                     correo = form.cleaned_data['correo_cliente'].strip().lower()
-                    telefono = form.cleaned_data['telefono_cliente'].strip()
-                    clientes_por_correo = Cliente.objects.filter(
-                        correo__iexact=correo,
-                    ).order_by('id_cliente')
-                    clientes_por_telefono = clientes_por_telefono_chileno(telefono).order_by('id_cliente')
-                    cliente_correo = clientes_por_correo.first()
-                    cliente_telefono = clientes_por_telefono.first()
-                    if (
-                        cliente_correo
-                        and cliente_telefono
-                        and cliente_correo.pk != cliente_telefono.pk
-                    ):
-                        form.add_error(
-                            'telefono_cliente',
-                            'El teléfono y el correo pertenecen a clientes distintos. '
-                            'Inicia sesión con tu cuenta antes de reservar.',
-                        )
-                        return render(
-                            request,
-                            'agendar_cita_cliente.html',
-                            {'form': form},
-                        )
-
-                    cliente = cliente_correo or cliente_telefono
-                    if cliente and cliente.usuario_id:
-                        if not cliente_telefono or cliente_telefono.pk != cliente.pk:
-                            form.add_error(
-                                'telefono_cliente',
-                                'Este cliente ya tiene una cuenta. Inicia sesión para reservar.',
-                            )
-                            return render(
-                                request,
-                                'agendar_cita_cliente.html',
-                                {'form': form},
-                            )
-                        if not cliente.usuario.check_password(cliente.telefono):
-                            form.add_error(
-                                'telefono_cliente',
-                                'Esta cuenta ya está registrada. Inicia sesión para reservar.',
-                            )
-                            return render(
-                                request,
-                                'agendar_cita_cliente.html',
-                                {'form': form},
-                            )
-                        nuevo_usuario = cliente.usuario
-                    else:
-                        if cliente is None:
+                    telefono = form.cleaned_data['telefono_cliente']
+                    try:
+                        with transaction.atomic():
                             cliente = Cliente.objects.create(
                                 nombre_c=form.cleaned_data['nombre_cliente'].strip(),
                                 telefono=telefono,
                                 correo=correo,
                             )
-                        else:
-                            cliente.nombre_c = form.cleaned_data[
-                                'nombre_cliente'
-                            ].strip()
-                            cliente.telefono = telefono
-                            cliente.correo = correo
-                            cliente.save(update_fields=[
-                                'nombre_c',
-                                'telefono',
-                                'correo',
-                            ])
+                    except IntegrityError:
+                        if not form.marcar_contacto_registrado():
+                            raise
+                        return render(request, 'agendar_cita_cliente.html', {'form': form})
 
-                        nuevo_usuario = user_model.objects.create_user(
-                            username=f'cliente_{uuid4().hex}',
-                            email=correo,
-                            password=telefono,
-                        )
-                        cliente.usuario = nuevo_usuario
-                        cliente.save(update_fields=['usuario'])
+                    nuevo_usuario = user_model.objects.create_user(
+                        username=f'cliente_{uuid4().hex}',
+                        email=correo,
+                        password=telefono,
+                    )
+                    cliente.usuario = nuevo_usuario
+                    cliente.save(update_fields=['usuario'])
 
                 cliente = Cliente.objects.select_for_update().filter(
                     pk=cliente.pk, usuario_id=cliente.usuario_id,
@@ -1197,7 +1145,10 @@ def editar_cliente(request, pk):
         form = ClienteUpdateForm(request.POST, instance=cliente)
         if form.is_valid():
             with transaction.atomic():
-                cliente = form.save()
+                cliente_actualizado = form.guardar_contacto()
+                if cliente_actualizado is None:
+                    return render(request, 'forms/editar_clientes.html', {'form': form, 'cliente': cliente})
+                cliente = cliente_actualizado
                 usuario = cliente.usuario
                 if usuario and cliente.telefono != telefono_anterior and usuario.check_password(telefono_anterior):
                     usuario.set_password(cliente.telefono)
@@ -1383,16 +1334,17 @@ def mi_cuenta(request):
         telefono_anterior = cliente.telefono
         form = ClienteUpdateForm(request.POST, instance=cliente)
         if form.is_valid():
-            cliente_actualizado = form.save(commit=False)
-            telefono_nuevo = cliente_actualizado.telefono.strip()
-            cliente_actualizado.telefono = telefono_nuevo
-            cliente_actualizado.save()
-
-            if telefono_nuevo != telefono_anterior:
-                if cliente.usuario:
+            with transaction.atomic():
+                cliente_actualizado = form.guardar_contacto()
+                if cliente_actualizado is None:
+                    return render(request, 'mi_cuenta.html', {'form': form, 'cliente': cliente})
+                telefono_nuevo = cliente_actualizado.telefono
+                cambio_telefono = telefono_nuevo != telefono_anterior
+                if cambio_telefono:
                     cliente.usuario.set_password(telefono_nuevo)
                     cliente.usuario.save(update_fields=['password'])
-                    update_session_auth_hash(request, cliente.usuario)
+            if cambio_telefono:
+                update_session_auth_hash(request, cliente.usuario)
                 messages.success(
                     request,
                     'Datos actualizados correctamente. Tu teléfono y contraseña de acceso se han actualizado.',

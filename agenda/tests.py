@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.db import connection, connections
+from django.db import IntegrityError, connection, connections, transaction
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -680,6 +680,24 @@ class ClienteReservaTests(TestCase):
         self.cliente.refresh_from_db()
         self.assertEqual(usuario.password, clave_original)
         self.assertEqual((self.cliente.nombre_c, self.cliente.correo), (datos['nombre_c'], datos['correo']))
+
+    def test_editar_cuenta_rechaza_el_contacto_de_otro_cliente(self):
+        Cliente.objects.create(
+            nombre_c='Otra cuenta',
+            telefono='56 9 4444 5555',
+            correo='otro@example.invalid',
+        )
+        datos = {
+            'nombre_c': self.cliente.nombre_c,
+            'telefono': '+56 9 4444 5555',
+            'correo': 'OTRO@example.invalid',
+        }
+        response = self.client.post(reverse('mi_cuenta'), datos)
+        self.assertContains(response, 'Este teléfono ya está en uso')
+        self.assertContains(response, 'Este correo ya está en uso')
+        self.cliente.refresh_from_db()
+        self.assertEqual(self.cliente.telefono, '+56912345678')
+        self.assertEqual(self.cliente.correo, 'cliente@example.com')
 
     def test_editar_telefono_desde_administracion_actualiza_el_acceso_del_cliente(self):
         self.cliente.usuario.set_password(self.cliente.telefono)
@@ -1980,7 +1998,7 @@ class ClienteAccountTests(TestCase):
                 self.assertContains(response, 'Ingresa un celular chileno con el formato')
                 self.assertFalse(Reserva.objects.exists())
 
-    def test_reserva_reconoce_el_mismo_telefono_guardado_con_otro_formato(self):
+    def test_reserva_publica_no_inicia_sesion_con_contacto_registrado(self):
         usuario = get_user_model().objects.create_user(username='cliente-anterior', password='56912345678')
         cliente = Cliente.objects.create(
             usuario=usuario,
@@ -1988,10 +2006,44 @@ class ClienteAccountTests(TestCase):
             telefono='56912345678',
             correo='cliente@example.com',
         )
-        response = self.reservar(telefono_cliente='+56 9 1234 5678')
+        for datos, mensaje in (
+            (
+                {'telefono_cliente': '+56 9 1234 5678', 'correo_cliente': 'otro@example.com'},
+                'Este teléfono ya está registrado.',
+            ),
+            (
+                {'telefono_cliente': '+56 9 9876 5432', 'correo_cliente': 'CLIENTE@example.com'},
+                'Este correo ya está registrado.',
+            ),
+            (
+                {'telefono_cliente': '+56 9 1234 5678', 'correo_cliente': 'CLIENTE@example.com'},
+                'Este teléfono ya está registrado.',
+            ),
+        ):
+            with self.subTest(datos=datos):
+                response = self.reservar(**datos)
+                self.assertContains(response, mensaje)
+                self.assertNotIn('_auth_user_id', self.client.session)
+                self.assertFalse(Reserva.objects.exists())
+                self.assertEqual(Cliente.objects.count(), 1)
+
+        self.client.force_login(usuario)
+        response = self.reservar()
         self.assertRedirects(response, reverse('ver_citas_cliente'))
-        self.assertEqual(Cliente.objects.count(), 1)
         self.assertEqual(Reserva.objects.get().id_cliente, cliente)
+
+    def test_base_de_datos_impide_duplicar_contactos_con_otro_formato(self):
+        Cliente.objects.create(
+            nombre_c='Cuenta ficticia', telefono='56 9 1234 5678', correo='cuenta@example.invalid',
+        )
+        for telefono, correo in (
+            ('+56912345678', 'distinto@example.invalid'),
+            ('+56911112222', 'CUENTA@example.invalid'),
+        ):
+            with self.subTest(telefono=telefono, correo=correo):
+                with self.assertRaises(IntegrityError), transaction.atomic():
+                    Cliente.objects.create(nombre_c='Duplicado', telefono=telefono, correo=correo)
+        self.assertEqual(Cliente.objects.count(), 1)
 
     def test_login_con_nombre_repetido_valida_el_telefono_de_la_cuenta(self):
         self.reservar()
@@ -2018,7 +2070,7 @@ class ClienteAccountTests(TestCase):
             str(usuario.pk),
         )
 
-    def test_reserva_reutiliza_perfil_existente_y_lo_vincula_a_cuenta(self):
+    def test_reserva_publica_no_se_apropia_de_perfil_sin_usuario(self):
         cliente = Cliente.objects.create(
             nombre_c='Nombre anterior',
             telefono='111',
@@ -2028,11 +2080,13 @@ class ClienteAccountTests(TestCase):
         response = self.reservar()
 
         cliente.refresh_from_db()
-        self.assertRedirects(response, reverse('ver_citas_cliente'))
+        self.assertContains(response, 'Este correo ya está registrado.')
         self.assertEqual(Cliente.objects.count(), 1)
-        self.assertEqual(cliente.nombre_c, 'Cliente de prueba')
-        self.assertEqual(cliente.telefono, '+56912345678')
-        self.assertTrue(cliente.usuario.check_password('+56912345678'))
+        self.assertEqual(cliente.nombre_c, 'Nombre anterior')
+        self.assertEqual(cliente.telefono, '111')
+        self.assertIsNone(cliente.usuario_id)
+        self.assertFalse(Reserva.objects.exists())
+        self.assertNotIn('_auth_user_id', self.client.session)
 
     def test_login_cliente_muestra_errores_en_espanol(self):
         response = self.client.post(reverse('login_cliente'), {

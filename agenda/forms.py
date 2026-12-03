@@ -5,8 +5,7 @@ from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.db.models import Value
-from django.db.models.functions import Replace
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from .models import *
 
@@ -22,8 +21,7 @@ def normalizar_telefono_chileno(telefono):
 
 
 def clientes_por_telefono_chileno(telefono):
-    compacto = Replace(Replace(Replace('telefono', Value(' ')), Value('-')), Value('+'))
-    return Cliente.objects.alias(telefono_compacto=compacto).filter(telefono_compacto=telefono[1:])
+    return Cliente.objects.filter(telefono_identidad=telefono[1:])
 
 
 class TelefonoChilenoInput(forms.TextInput):
@@ -523,7 +521,21 @@ class ReservaClienteForm(ReservaForm):
                 'id_personal_servicio',
                 'Selecciona un servicio ofrecido por el profesional elegido.',
             )
+        if not self.fields['telefono_cliente'].disabled:
+            self.marcar_contacto_registrado()
         return cleaned_data
+
+    def marcar_contacto_registrado(self):
+        telefono = self.cleaned_data.get('telefono_cliente')
+        correo = self.cleaned_data.get('correo_cliente', '').strip().lower()
+        telefono_repetido = telefono and clientes_por_telefono_chileno(telefono).exists()
+        correo_repetido = correo and Cliente.objects.filter(correo_identidad=correo).exists()
+        ayuda = 'Inicia sesión con tu cuenta o contacta a RG Beauty si no tienes acceso.'
+        if telefono_repetido:
+            self.add_error('telefono_cliente', f'Este teléfono ya está registrado. {ayuda}')
+        if correo_repetido:
+            self.add_error('correo_cliente', f'Este correo ya está registrado. {ayuda}')
+        return telefono_repetido or correo_repetido
 
 
 class ReservaAdminForm(ReservaForm):
@@ -654,7 +666,7 @@ class ClienteUpdateForm(forms.ModelForm):
 
     def clean_correo(self):
         correo = self.cleaned_data['correo'].strip().lower()
-        if Cliente.objects.filter(correo__iexact=correo).exclude(pk=self.instance.pk).exists():
+        if Cliente.objects.filter(correo_identidad=correo).exclude(pk=self.instance.pk).exists():
             raise ValidationError('Este correo ya está en uso')
         return correo
 
@@ -663,6 +675,24 @@ class ClienteUpdateForm(forms.ModelForm):
         if clientes_por_telefono_chileno(telefono).exclude(pk=self.instance.pk).exists():
             raise ValidationError('Este teléfono ya está en uso')
         return telefono
+
+    def guardar_contacto(self):
+        try:
+            with transaction.atomic():
+                return self.save()
+        except IntegrityError:
+            telefono = self.cleaned_data['telefono']
+            correo = self.cleaned_data['correo']
+            repetido = False
+            if clientes_por_telefono_chileno(telefono).exclude(pk=self.instance.pk).exists():
+                self.add_error('telefono', 'Este teléfono ya está en uso')
+                repetido = True
+            if Cliente.objects.filter(correo_identidad=correo).exclude(pk=self.instance.pk).exists():
+                self.add_error('correo', 'Este correo ya está en uso')
+                repetido = True
+            if not repetido:
+                raise
+            return None
 
 class PersonalUpdateForm(PersonalForm):
     def __init__(self, *args, **kwargs):
