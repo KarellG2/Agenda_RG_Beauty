@@ -419,6 +419,60 @@ class ReservaForm(forms.ModelForm):
         return cleaned_data
 
 
+class ReservaClienteForm(ReservaForm):
+    profesional = forms.ModelChoiceField(
+        queryset=Personal.objects.none(),
+        label='Profesional',
+        help_text='Elige quién realizará tu servicio.',
+        error_messages={
+            'required': 'Selecciona un profesional.',
+            'invalid_choice': 'Selecciona un profesional válido.',
+        },
+        widget=forms.Select(attrs={'class': 'form-control'}),
+    )
+
+    class Meta(ReservaForm.Meta):
+        fields = ['profesional', *ReservaForm.Meta.fields]
+        labels = {
+            **ReservaForm.Meta.labels,
+            'id_personal_servicio': 'Servicio',
+        }
+        help_texts = {
+            **ReservaForm.Meta.help_texts,
+            'id_personal_servicio': (
+                'Se muestran los servicios que ofrece el profesional seleccionado.'
+            ),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['profesional'].queryset = Personal.objects.filter(
+            servicios_asignados__isnull=False,
+        ).distinct().order_by('nombre')
+        self.fields['id_personal_servicio'].error_messages['invalid_choice'] = (
+            'Selecciona un servicio ofrecido por el profesional elegido.'
+        )
+
+        profesional_id = self.data.get('profesional', '')
+        if profesional_id.isascii() and profesional_id.isdecimal():
+            self.fields['id_personal_servicio'].queryset = (
+                self.fields['id_personal_servicio'].queryset.filter(
+                    id_personal_id=int(profesional_id),
+                )
+            )
+
+    def clean(self):
+        cleaned_data = super().clean()
+        profesional = cleaned_data.get('profesional')
+        servicio = cleaned_data.get('id_personal_servicio')
+        if profesional and servicio and servicio.id_personal_id != profesional.pk:
+            self.add_error(
+                'id_personal_servicio',
+                'Selecciona un servicio ofrecido por el profesional elegido.',
+            )
+        return cleaned_data
+
+
 class ReservaAdminForm(ReservaForm):
     estado = forms.ChoiceField(
         choices=Reserva.ESTADOS,

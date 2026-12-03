@@ -4,6 +4,7 @@
 {% block title %}Agendar Cita | RG Beauty{% endblock %}
 {% block page_styles %}
 <link rel="stylesheet" href="{% static 'agendar-cliente.css' %}">
+<script src="{% static 'filtrar-servicios-profesional.js' %}" defer></script>
 {% endblock %}
 
 {% block content %}
@@ -16,11 +17,33 @@
 
     <section class="cliente-panel reserva-panel" aria-labelledby="reserva-title">
         <h2 id="reserva-title">Detalles de tu reserva</h2>
-        <form class="reserva-form" method="post" action="{% url 'agendar_cita' %}">
+        <form class="reserva-form" method="post" action="{% url 'agendar_cita' %}" data-filtro-profesional>
             {% csrf_token %}
             <div class="campo-formulario">
+                {{ form.profesional.label_tag }}
+                {{ form.profesional }}
+                {% if form.profesional.help_text %}<small>{{ form.profesional.help_text }}</small>{% endif %}
+                {{ form.profesional.errors }}
+            </div>
+            <div class="campo-formulario">
                 {{ form.id_personal_servicio.label_tag }}
-                {{ form.id_personal_servicio }}
+                <select
+                    class="form-control"
+                    id="id_id_personal_servicio"
+                    name="id_personal_servicio"
+                    required
+                >
+                    <option value="">Selecciona un servicio</option>
+                    {% for asignacion in form.fields.id_personal_servicio.queryset %}
+                        <option
+                            value="{{ asignacion.pk }}"
+                            data-profesional="{{ asignacion.id_personal_id }}"
+                            {% if form.id_personal_servicio.value|stringformat:'s' == asignacion.pk|stringformat:'s' %}selected{% endif %}
+                        >
+                            {{ asignacion }}
+                        </option>
+                    {% endfor %}
+                </select>
                 {% if form.id_personal_servicio.help_text %}<small>{{ form.id_personal_servicio.help_text }}</small>{% endif %}
                 {{ form.id_personal_servicio.errors }}
             </div>

@@ -527,6 +527,7 @@ class ClienteReservaTests(TestCase):
 
     def test_cliente_puede_reservar_servicio_sin_seccion_de_etiquetas(self):
         response = self.client.post(reverse('agendar_cita'), {
+            'profesional': self.asignacion.id_personal_id,
             'id_personal_servicio': self.asignacion.pk,
             'fecha': '2027-01-15',
             'hora': '10:00',
@@ -588,6 +589,7 @@ class ClienteReservaTests(TestCase):
     def test_cliente_sin_cuenta_se_crea_automaticamente_al_reservar(self):
         self.client.logout()
         response = self.client.post(reverse('agendar_cita'), {
+            'profesional': self.asignacion.id_personal_id,
             'id_personal_servicio': self.asignacion.pk,
             'nombre_cliente': 'Cliente generado',
             'telefono_cliente': '+56987654321',
@@ -614,6 +616,7 @@ class ClienteReservaTests(TestCase):
             hora='09:00',
         )
         response = self.client.post(reverse('agendar_cita'), {
+            'profesional': self.asignacion.id_personal_id,
             'id_personal_servicio': self.asignacion.pk,
             'fecha': fecha_cita.isoformat(),
             'hora': '09:00',
@@ -627,6 +630,7 @@ class ClienteReservaTests(TestCase):
     def test_fecha_pasada_no_permitida(self):
         fecha_pasada = timezone.localdate() - timedelta(days=1)
         response = self.client.post(reverse('agendar_cita'), {
+            'profesional': self.asignacion.id_personal_id,
             'id_personal_servicio': self.asignacion.pk,
             'fecha': fecha_pasada.isoformat(),
             'hora': '10:00',
@@ -641,6 +645,12 @@ class ClienteReservaTests(TestCase):
         response = self.client.get(reverse('agendar_cita'))
 
         self.assertContains(response, 'Manicure - Profesional')
+        self.assertContains(response, 'Profesional')
+        self.assertContains(response, 'Elige quién realizará tu servicio.')
+        self.assertContains(
+            response,
+            f'data-profesional="{self.asignacion.id_personal_id}"',
+        )
         self.assertNotContains(response, 'Etiquetas')
         self.assertNotContains(response, 'Primera visita')
         self.assertNotContains(response, 'type="checkbox"')
@@ -649,6 +659,38 @@ class ClienteReservaTests(TestCase):
             response,
             f'min="{timezone.localdate().isoformat()}"',
         )
+
+    def test_cliente_no_puede_elegir_servicio_de_otro_profesional(self):
+        otro_profesional = Personal.objects.create(
+            nombre='Otra profesional',
+            credenciales='Certificación',
+            años_experiencia=1,
+            id_rol=self.asignacion.id_personal.id_rol,
+        )
+        otro_servicio = Servicio.objects.create(
+            nombre_s='Pedicure',
+            descripcion='Cuidado de pies',
+        )
+        otra_asignacion = ServicioPersonal.objects.create(
+            id_personal=otro_profesional,
+            id_servicio=otro_servicio,
+            duracion_aproximada=30,
+            precio=15000,
+        )
+
+        response = self.client.post(reverse('agendar_cita'), {
+            'profesional': self.asignacion.id_personal_id,
+            'id_personal_servicio': otra_asignacion.pk,
+            'fecha': '2027-01-15',
+            'hora': '10:00',
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            'Selecciona un servicio ofrecido por el profesional elegido.',
+        )
+        self.assertFalse(Reserva.objects.exists())
 
 
 class ReservaCrudTests(TestCase):
@@ -1512,6 +1554,7 @@ class ClienteAccountTests(TestCase):
 
     def reservar(self, **overrides):
         data = {
+            'profesional': self.asignacion.id_personal_id,
             'id_personal_servicio': self.asignacion.pk,
             'nombre_cliente': 'Cliente de prueba',
             'telefono_cliente': '+56912345678',

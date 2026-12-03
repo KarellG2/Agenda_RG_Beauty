@@ -464,7 +464,7 @@ def agendar_cita(request):
         cliente = Cliente.objects.filter(usuario=request.user).first()
 
     if request.method == 'POST':
-        form = ReservaForm(request.POST, cliente=cliente)
+        form = ReservaClienteForm(request.POST, cliente=cliente)
         if form.is_valid():
             user_model = get_user_model()
             nuevo_usuario = None
@@ -579,7 +579,7 @@ def agendar_cita(request):
             )
             return redirect('ver_citas_cliente')
     else:
-        form = ReservaForm(cliente=cliente)
+        form = ReservaClienteForm(cliente=cliente)
     return render(request, 'agendar_cita_cliente.html', {'form': form})
 
 #VISTA ADMINISTRACION
