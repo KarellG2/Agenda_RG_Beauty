@@ -1181,6 +1181,27 @@ class ReservaCrudTests(TestCase):
         )
         self.assertEqual(horarios.status_code, 403)
 
+    def test_pago_requiere_csrf_rechaza_put_y_no_duplica_abonos(self):
+        cliente = Client(enforce_csrf_checks=True)
+        cliente.force_login(self.cliente.usuario)
+        pagar = reverse('pagar_cita_cliente')
+        datos = {'cita': self.reserva.pk, 'modalidad': 'abono'}
+        self.assertEqual(cliente.post(pagar, datos).status_code, 403)
+        self.assertFalse(PagoAbono.objects.exists())
+
+        formulario = cliente.get(pagar, {'cita': self.reserva.pk})
+        token = str(formulario.context['csrf_token'])
+        encabezados = {'X-CSRFToken': token}
+        for ruta in (pagar, reverse('agendar_cita'), reverse('reserva_editar', args=[self.reserva.pk])):
+            with self.subTest(ruta=ruta):
+                self.assertEqual(cliente.put(ruta, headers=encabezados).status_code, 405)
+
+        self.assertRedirects(cliente.post(pagar, datos, headers=encabezados), reverse('ver_citas_cliente'))
+        self.assertRedirects(cliente.post(pagar, datos, headers=encabezados), pagar)
+        self.reserva.refresh_from_db()
+        self.assertEqual(PagoAbono.objects.count(), 1)
+        self.assertTrue(self.reserva.id_abono.simulado)
+
     @override_settings(
         MERCADO_PAGO_ACTIVO=True,
         MERCADO_PAGO_ACCESS_TOKEN='token-de-prueba',
@@ -1808,6 +1829,21 @@ class AdminLoginRedirectTests(TestCase):
             reverse('reserva_detalle', args=[otra_reserva.pk])
         )
         self.assertEqual(other_detail.status_code, 403)
+
+        editar_ajena = reverse('reserva_editar', args=[otra_reserva.pk])
+        self.assertEqual(self.client.get(editar_ajena).status_code, 403)
+        self.assertEqual(self.client.post(editar_ajena, {
+            'id_personal_servicio': asignacion.pk,
+            'fecha': otra_reserva.fecha.isoformat(),
+            'hora': '12:00',
+        }).status_code, 403)
+        eliminar_ajena = reverse('reserva_eliminar', args=[otra_reserva.pk])
+        self.assertEqual(self.client.post(eliminar_ajena).status_code, 403)
+        otra_reserva.refresh_from_db()
+        self.assertEqual(
+            (otra_reserva.id_personal_id, otra_reserva.id_personal_servicio_id, otra_reserva.hora.strftime('%H:%M')),
+            (otro_personal.pk, otra_asignacion.pk, '10:00'),
+        )
 
         editar = reverse('reserva_editar', args=[reserva.pk])
         opciones = self.client.get(editar).context['form'].fields['id_personal_servicio'].queryset
