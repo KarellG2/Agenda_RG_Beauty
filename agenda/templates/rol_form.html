@@ -5,6 +5,7 @@
 
 {% block page_styles %}
 <link rel="stylesheet" href="{% static 'servicios.css' %}">
+<link rel="stylesheet" href="{% static 'profesional-form.css' %}?v=2">
 {% endblock %}
 
 {% block topbar %}
@@ -12,28 +13,30 @@
 {% endblock %}
 
 {% block content %}
-<div class="admin-section-page services-page">
+<div class="admin-section-page professional-page professional-page-compact">
     <section aria-labelledby="role-form-title">
-        <h1 class="admin-section-title" id="role-form-title">Crear cargo o especialidad</h1>
-        <p class="admin-section-description">
-            Este cargo se asociará al profesional, por ejemplo: estilista, manicurista o cosmetóloga.
-        </p>
+        <header class="professional-heading">
+            <h1 class="admin-section-title" id="role-form-title">Crear cargo o especialidad</h1>
+            <p class="admin-section-description">Define el cargo que podrás asignar a un profesional.</p>
+        </header>
 
-        <form method="post" class="service-form" novalidate>
+        <form method="post" class="service-form professional-form professional-form-single" novalidate>
             {% csrf_token %}
-            {% if form.non_field_errors %}
-                <ul class="service-form-errors">{{ form.non_field_errors }}</ul>
-            {% endif %}
-            {% for field in form %}
-                <div class="service-form-field">
-                    <label for="{{ field.id_for_label }}">{{ field.label }}</label>
-                    {{ field }}
-                    {{ field.errors }}
+            <div class="admin-card professional-card">
+                {% if form.non_field_errors %}
+                    <div class="professional-errors" role="alert">{{ form.non_field_errors }}</div>
+                {% endif %}
+                {% for field in form %}
+                    <div class="service-form-field">
+                        {{ field.label_tag }}
+                        {{ field }}
+                        {{ field.errors }}
+                    </div>
+                {% endfor %}
+                <div class="service-form-actions professional-actions">
+                    <a class="btn-outline" href="{% url 'profesional_crear' %}">Volver a crear profesional</a>
+                    <button class="primary-btn" type="submit">Guardar cargo</button>
                 </div>
-            {% endfor %}
-            <div class="service-form-actions">
-                <button class="primary-btn" type="submit">Guardar cargo</button>
-                <a class="btn-outline" href="{% url 'profesional_crear' %}">Volver a crear profesional</a>
             </div>
         </form>
     </section>

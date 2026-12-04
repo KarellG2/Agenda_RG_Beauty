@@ -1,5 +1,6 @@
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
+from hashlib import sha256
 from uuid import uuid4
 
 from django.http import HttpResponse, HttpResponseNotAllowed, JsonResponse
@@ -14,7 +15,8 @@ from django.contrib.auth import (
     update_session_auth_hash,
 )
 from django.contrib.auth.decorators import user_passes_test
-from django.db.models import Count, F, Max, Min, Q
+from django.contrib.auth.signals import user_login_failed
+from django.db.models import Case, Count, Exists, F, Max, Min, OuterRef, Q, Value, When
 from django.db.models.functions import ExtractWeekDay
 from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
@@ -993,12 +995,29 @@ def clientes_admin(request):
     page_number = request.GET.get('page') # NUMERO PAGINA
     page_obj = paginator.get_page(page_number)
 
-    return render(request, 'clientes_admin.html', {'clientes': page_obj})
+    return render(request, 'clientes_admin.html', {'clientes': page_obj, 'busqueda': query or ''})
 
 @never_cache
 @requiere_rol(es_admin)
 def servicios_admin(request):
-    servicios = Servicio.objects.select_related('categoria').annotate(
+    busqueda = request.GET.get('q', '').strip()
+    filtros = FiltrosServiciosForm(request.GET)
+    servicios = Servicio.objects.select_related('categoria')
+    asignaciones = ServicioPersonal.objects.filter(id_servicio_id=OuterRef('pk'))
+    if busqueda:
+        servicios = servicios.filter(
+            Q(nombre_s__icontains=busqueda)
+            | Q(categoria__nombre__icontains=busqueda)
+            | Exists(asignaciones.filter(id_personal__nombre__icontains=busqueda))
+        )
+    if filtros.is_valid():
+        if categoria := filtros.cleaned_data['categoria']:
+            servicios = servicios.filter(categoria=categoria)
+        if profesional := filtros.cleaned_data['profesional']:
+            servicios = servicios.filter(Exists(asignaciones.filter(id_personal=profesional)))
+    else:
+        servicios = servicios.none()
+    servicios = servicios.annotate(
         precio_minimo=Min('personal_asignado__precio'),
         precio_maximo=Max('personal_asignado__precio'),
     ).prefetch_related(
@@ -1009,17 +1028,32 @@ def servicios_admin(request):
     page_number = request.GET.get('page') # NUMERO PAGINA
     page_obj = paginator.get_page(page_number)
 
-    return render(request, 'servicios_admin.html', {'servicios': page_obj})
+    return render(request, 'servicios_admin.html', {
+        'servicios': page_obj, 'busqueda': busqueda, 'filtros': filtros,
+    })
 
 @never_cache
 @requiere_rol(es_admin)
 def profesionales_admin(request):
+    busqueda = request.GET.get('q', '').strip()
+    filtros = FiltrosProfesionalesForm(request.GET)
     profesionales = Personal.objects.select_related('id_rol', 'usuario').order_by('nombre')
+    if busqueda:
+        profesionales = profesionales.filter(
+            Q(nombre__icontains=busqueda) | Q(id_rol__nombre_rol__icontains=busqueda)
+        )
+    if filtros.is_valid():
+        if cargo := filtros.cleaned_data['cargo']:
+            profesionales = profesionales.filter(id_rol=cargo)
+    else:
+        profesionales = profesionales.none()
     paginator = Paginator(profesionales, 10)  # 10 RESULTADOS PAGINA
     page_number = request.GET.get('page') # NUMERO PAGINA
     page_obj = paginator.get_page(page_number)
     return render(request, 'profesionales_admin.html', {
         'profesionales': page_obj,
+        'busqueda': busqueda,
+        'filtros': filtros,
     })
 
 @never_cache
@@ -1097,6 +1131,7 @@ def profesionales_editar(request, pk):
         'form': form,
         'titulo': 'Editar profesional',
         'accion': 'Guardar cambios',
+        'profesional': profesional,
     })
 
 @never_cache
@@ -1288,12 +1323,45 @@ def notificaciones_admin(request):
 @never_cache
 @requiere_rol(es_admin)
 def auditoria_admin(request):
-    auditoria = RegistrosAuditoria.objects.order_by('-fecha', '-pk').select_related('id_personal')
-    paginator = Paginator(auditoria, 10)
-    page_number = request.GET.get('page')
-    page_obj = paginator.get_page(page_number)
+    tipos = {
+        'creacion': ('Creación', Q(accion__istartswith='Se creó ')),
+        'modificacion': ('Modificación', Q(accion__istartswith='Se actualizó ') | Q(accion__istartswith='Se cambió ')),
+        'eliminacion': ('Eliminación', Q(accion__istartswith='Se eliminó ')),
+    }
+    tipo = request.GET.get('tipo', '')
+    auditoria = (
+        RegistrosAuditoria.objects.select_related('id_personal').order_by('-fecha', '-pk')
+        .annotate(tipo=Case(
+            *(When(condicion, then=Value(etiqueta)) for etiqueta, condicion in tipos.values()),
+            default=Value('Otra acción'),
+        ))
+    )
+    if tipo in tipos:
+        auditoria = auditoria.filter(tipos[tipo][1])
+    else:
+        tipo = ''
+
+    page_obj = Paginator(auditoria, 10).get_page(request.GET.get('page'))
+    filas = []
+    for registro in page_obj:
+        detalle = registro.accion
+        responsable = registro.id_personal.nombre if registro.id_personal_id else ''
+        if not responsable:
+            accion, separador, usuario = detalle.rpartition(' · Usuario: ')
+            if separador and accion.endswith('.') and usuario:
+                detalle, responsable = accion, usuario
+        filas.append({
+            'tipo': registro.tipo,
+            'detalle': detalle,
+            'responsable': responsable,
+            'fecha': registro.fecha,
+        })
+
     return render(request, 'auditoria_admin.html', {
         'registros_auditoria': page_obj,
+        'filas_auditoria': filas,
+        'tipos_auditoria': [(clave, etiqueta) for clave, (etiqueta, _) in tipos.items()],
+        'tipo_filtro': tipo,
     })
 
 
@@ -1369,6 +1437,13 @@ def login_cliente(request):
                 nombre_c__iexact=nombre,
                 usuario__isnull=False,
             ).order_by('id_cliente')
+            if not clientes:
+                identificador = sha256(nombre.casefold().encode('utf-8')).hexdigest()
+                user_login_failed.send(
+                    sender=__name__,
+                    credentials={'username': f'cliente-sin-acceso:{identificador}'},
+                    request=request,
+                )
             user = None
             for cliente in clientes:
                 clave = password

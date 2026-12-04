@@ -1,0 +1,19 @@
+{% if pagina.has_other_pages %}
+    <nav class="admin-table-pagination" aria-label="{{ etiqueta }}">
+        <span>Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span>
+        <div class="admin-table-page-actions">
+            {% if pagina.number > 2 %}
+                <a class="btn-outline" href="{% querystring page=1 %}">Primera</a>
+            {% endif %}
+            {% if pagina.has_previous %}
+                <a class="btn-outline" href="{% querystring page=pagina.previous_page_number %}">Anterior</a>
+            {% endif %}
+            {% if pagina.has_next %}
+                <a class="btn-outline" href="{% querystring page=pagina.next_page_number %}">Siguiente</a>
+                {% if pagina.next_page_number < pagina.paginator.num_pages %}
+                    <a class="btn-outline" href="{% querystring page=pagina.paginator.num_pages %}">Última</a>
+                {% endif %}
+            {% endif %}
+        </div>
+    </nav>
+{% endif %}

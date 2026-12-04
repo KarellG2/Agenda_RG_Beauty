@@ -1,163 +1,93 @@
 {% extends "base_template.html" %}
 {% load static %}
 
-{% block title %}Mis Citas | RG Beauty{% endblock %}
+{% block title %}Mis citas | RG Beauty{% endblock %}
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'mis-citas.css' %}?v=3">
+<link rel="stylesheet" href="{% static 'mis-citas.css' %}?v=6">
 {% endblock %}
 
 {% block content %}
-<div class="container cliente-page citas-cliente">
+<div class="cliente-page citas-cliente">
     <header class="cliente-page-heading">
-        <p class="cliente-eyebrow">Tus momentos</p>
         <h1>Mis citas</h1>
-        <p>Consulta aquí el resumen de tus reservas.</p>
-        <a class="primary-btn" href="{% url 'pagar_cita_cliente' %}">Confirmar y pagar cita</a>
     </header>
 
-    <div class="citas-cliente-grid">
+    <section class="cliente-panel citas-filtros" aria-labelledby="citas-filtros-title">
+        <header class="citas-filtros-cabecera">
+            <h2 id="citas-filtros-title">Filtrar citas</h2>
+        </header>
+        <form class="filters-grid" method="get" aria-labelledby="citas-filtros-title">
+            <div class="filter-field">
+                <label for="search-q">Profesional o servicio</label>
+                <input id="search-q" name="q" type="search" value="{{ q }}" placeholder="Ej. Manicure o Ana">
+            </div>
+            <div class="filter-field">
+                <label for="filter-servicio">Servicio</label>
+                <select id="filter-servicio" name="servicio">
+                    <option value="">Todos los servicios</option>
+                    {% for servicio in servicios %}
+                        <option value="{{ servicio.pk }}"{% if servicio_id == servicio.pk|stringformat:'s' %} selected{% endif %}>{{ servicio.nombre_s }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="filter-actions">
+                <a class="btn-outline" href="{% url 'ver_citas_cliente' %}">Limpiar filtros</a>
+                <button class="filter-submit" type="submit">Aplicar filtros</button>
+            </div>
+        </form>
+    </section>
 
-        <section aria-labelledby="proximas-citas-title">
-
-            <h2 id="proximas-citas-title">
-                Tus reservas
-            </h2>
-
-            <form class="row g-3 align-items-end filters-grid" method="get" style="margin-bottom: 20px;">
-                <div class="col-12 col-md-5 col-lg-12 filter-field">
-                    <label for="search-q" class="form-label">Buscar (profesional o servicio)</label>
-                    <input id="search-q" name="q" type="search" class="form-control" value="{{ q }}" placeholder="Ej: Manicure o Ana">
-                </div>
-                
-                <div class="col-12 col-md-6 col-lg-12 filter-field">
-                    <label for="filter-servicio" class="form-label">Filtrar por servicio</label>
-                    <select id="filter-servicio" name="servicio" class="form-select">
-                        <option value="">Todos los servicios</option>
-                        {% for s in servicios %}
-                            <option value="{{ s.pk }}" {% if servicio_id == s.pk|stringformat:'s' %}selected{% endif %}>{{ s.nombre_s }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-
-                <div class="col-12 col-md-3 col-lg-3 filter-actions d-flex gap-2">
-                    <button type="submit" class="filter-submit">Aplicar</button>
-                    <a href="{% url 'ver_citas_cliente' %}" class="btn-outline" style="padding: 10px 15px; display: inline-block;">Limpiar</a>
-                </div>
-            </form>
-
-            {% if citas %}
-
-                <p class="citas-scroll-help">Desliza la tabla para ver todos los datos y acciones.</p>
-                <div class="citas-table-wrap" tabindex="0" role="region" aria-label="Tabla de reservas">
-
-                    <table class="table align-middle citas-table">
-
-                        <thead>
-                            <tr>
-                                <th>Nombre</th>
-                                <th>Correo</th>
-                                <th>Teléfono</th>
-                                <th>Fecha</th>
-                                <th>Hora</th>
-                                <th>Servicio</th>
-                                <th>Estado</th>
-                                <th>Acciones</th>
-                            </tr>
-                        </thead>
-
-                        <tbody>
-
-                            {% for cita in citas %}
-
-                                <tr>
-                                    <td>
-                                        {{ cita.id_cliente.nombre_c }}
-                                    </td>
-
-                                    <td>
-                                        {{ cita.id_cliente.correo }}
-                                    </td>
-
-                                    <td>
-                                        {{ cita.id_cliente.telefono }}
-                                    </td>
-
-                                    <td>
-                                        {{ cita.fecha|date:"d/m/Y" }}
-                                    </td>
-
-                                    <td>
-                                        {{ cita.hora|time:"H:i" }}
-                                    </td>
-
-                                    <td>
-                                        {{ cita.id_personal_servicio.id_servicio.nombre_s }}
-                                    </td>
-
-                                    <td>
-                                        <span class="estado-cita estado-{{ cita.estado }}">
-                                            {{ cita.estado_cliente }}
-                                        </span>
-                                        {% if cita.estado != 'cancelado' %}
-                                            <small class="d-block">Saldo {{ cita.saldo_restante|floatformat:"2g" }} CLP</small>
-                                        {% endif %}
-                                    </td>
-                                    <td>
-
-                                        <div class="d-flex flex-column flex-md-row gap-1 reserva-list-actions">
-                                            <a class="btn-outline" href="{% url 'reserva_detalle' cita.pk %}">Detalle</a>
-                                            {% include "reserva_acciones_cliente.html" with reserva=cita %}
-                                        </div>
-                                    </td>
-                                </tr>
-
-                            {% endfor %}
-
-                        </tbody>
-
-                    </table>
-
-                </div>
-                
-                <div class="pagination mt-3">
-                    <span class="steps">
-                        {% if citas.has_previous %}
-                        <a href="?page=1{% if q %}&q={{ q|urlencode }}{% endif %}{% if servicio_id %}&servicio={{ servicio_id|urlencode }}{% endif %}" class="btn btn-nav">&laquo;
-                            primera
-                        </a>
-                        <a href="?page={{ citas.previous_page_number }}{% if q %}&q={{ q|urlencode }}{% endif %}{% if servicio_id %}&servicio={{ servicio_id|urlencode }}{% endif %}" class="btn btn-nav">
-                            anterior
-                        </a>
-                        {% endif %}
-                        <span class="current">
-                            página {{ citas.number }} de {{ citas.paginator.num_pages }}.
-                        </span>
-                        
-                        {% if citas.has_next %}
-                            <a href="?page={{ citas.next_page_number }}{% if q %}&q={{ q|urlencode }}{% endif %}{% if servicio_id %}&servicio={{ servicio_id|urlencode }}{% endif %}" class="btn btn-nav">
-                                siguiente
-                            </a>
-                            <a href="?page={{ citas.paginator.num_pages }}{% if q %}&q={{ q|urlencode }}{% endif %}{% if servicio_id %}&servicio={{ servicio_id|urlencode }}{% endif %}" class="btn btn-nav">
-                                última &raquo;
-                            </a>
-                        {% endif %}
-                    </span>
-                </div>
-
+    {% if citas %}
+        <div class="mis-citas-lista">
+            {% for cita in citas %}
+                <article class="cliente-panel mis-cita" aria-labelledby="cita-titulo-{{ cita.pk }}">
+                    <header class="mis-cita-cabecera">
+                        <div>
+                            <h2 id="cita-titulo-{{ cita.pk }}">{{ cita.id_personal_servicio.id_servicio.nombre_s }}</h2>
+                            <p>{{ cita.id_personal.nombre }}</p>
+                        </div>
+                        <div class="mis-cita-pago">
+                            <span class="mis-cita-estado{% if cita.estado == 'cancelado' %} estado-cancelada{% elif cita.id_abono_id %} estado-confirmada{% endif %}">{{ cita.estado_cliente }}</span>
+                            {% if cita.estado != 'cancelado' %}
+                                <span class="mis-cita-saldo">Saldo <strong>{{ cita.saldo_restante|floatformat:"2g" }} CLP</strong></span>
+                            {% endif %}
+                        </div>
+                    </header>
+                    <dl class="mis-cita-datos">
+                        <div>
+                            <dt>Fecha y hora</dt>
+                            <dd>
+                                <time datetime="{{ cita.fecha|date:'Y-m-d' }}T{{ cita.hora|time:'H:i' }}">
+                                    {{ cita.fecha|date:"d/m/Y" }} · {{ cita.hora|time:"H:i" }}
+                                </time>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt>Cliente</dt>
+                            <dd>{{ cita.id_cliente.nombre_c }}</dd>
+                        </div>
+                        <div>
+                            <dt>Contacto</dt>
+                            <dd>{{ cita.id_cliente.telefono }}<br>{{ cita.id_cliente.correo }}</dd>
+                        </div>
+                    </dl>
+                    <div class="reserva-list-actions">
+                        <a class="btn-outline mis-cita-detalle" href="{% url 'reserva_detalle' cita.pk %}">Detalle</a>
+                        {% include "reserva_acciones_cliente.html" with reserva=cita destacar_pago=True %}
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+        {% include "includes/paginacion_tabla.html" with pagina=citas etiqueta="Páginas de citas" %}
+    {% else %}
+        <div class="cliente-panel cita-empty-state">
+            {% if q or request.GET.servicio %}
+                <h2>No hay citas que coincidan con los filtros.</h2>
             {% else %}
-
-                <div class="cliente-panel cita-empty-state">
-                    <h3>Aún no tienes citas.</h3>
-                    <p>Agenda tu próximo momento de bienestar.</p>
-
-                    <a href="{% url 'agendar_cita' %}" class="btn btn-primary">
-                        Agendar cita
-                    </a>
-                </div>
-
+                <h2>Aún no tienes citas.</h2>
+                <a class="primary-btn" href="{% url 'agendar_cita' %}">Agendar cita</a>
             {% endif %}
-        </section>
-
-    </div>
+        </div>
+    {% endif %}
 </div>
 {% endblock %}

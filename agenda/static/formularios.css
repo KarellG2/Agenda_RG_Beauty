@@ -89,9 +89,10 @@
 
 .filter-actions {
     display: flex;
+    flex-wrap: wrap;
     grid-column: 1 / -1;
     align-items: center;
-    gap: 14px;
+    gap: var(--action-gap);
 }
 
 .filter-actions a {
@@ -101,7 +102,8 @@
 
 .toggle-row {
     display: flex;
-    gap: 6px;
+    flex-wrap: wrap;
+    gap: var(--action-gap);
     margin: 0 0 14px;
 }
 
@@ -122,6 +124,5 @@
 
     .filter-actions {
         grid-column: auto;
-        flex-wrap: wrap;
     }
 }

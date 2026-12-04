@@ -4,7 +4,7 @@
 {% block title %}Auditoría | RG Beauty{% endblock %}
 
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'auditoria.css' %}">
+<link rel="stylesheet" href="{% static 'auditoria.css' %}?v=3">
 {% endblock %}
 
 {% block topbar %}
@@ -12,35 +12,49 @@
 {% endblock %}
 
 {% block content %}
-<div class="admin-section-page audit-page">
+<div class="admin-section-page admin-table-page">
 
     <section aria-labelledby="audit-title">
         <h1 class="admin-section-title" id="audit-title">Auditoría</h1>
 
-        <div class="admin-card audit-example-list" aria-label="Registros de auditoría">
-            {% if registros_auditoria %}
-            {% for registro in registros_auditoria %}
-                <p>
-                    {{ registro.accion }}
-                    {% if registro.id_personal %} · {{ registro.id_personal.nombre }}{% endif %} · {{ registro.fecha|date:"d-m-Y, H:i" }}
-                </p>
+        <nav class="audit-filters" aria-label="Filtrar por tipo de acción">
+            <a class="toggle-tab{% if not tipo_filtro %} active{% endif %}" href="{% url 'auditoria_admin' %}"{% if not tipo_filtro %} aria-current="page"{% endif %}>Todas</a>
+            {% for clave, etiqueta in tipos_auditoria %}
+                <a class="toggle-tab{% if tipo_filtro == clave %} active{% endif %}" href="{% querystring tipo=clave page=None %}"{% if tipo_filtro == clave %} aria-current="page"{% endif %}>{{ etiqueta }}</a>
             {% endfor %}
-            {% else %}
-                <div class="admin-card admin-empty-state" role="status">No hay registros de auditoría disponibles.</div>
-            {% endif %}
-        </div>
+        </nav>
 
-        {% if registros_auditoria.has_other_pages %}
-            <nav class="pagination" aria-label="Páginas de auditoría">
-                {% if registros_auditoria.has_previous %}
-                    <a class="btn-outline" href="?page={{ registros_auditoria.previous_page_number }}">Anterior</a>
-                {% endif %}
-                <span>Página {{ registros_auditoria.number }} de {{ registros_auditoria.paginator.num_pages }}</span>
-                {% if registros_auditoria.has_next %}
-                    <a class="btn-outline" href="?page={{ registros_auditoria.next_page_number }}">Siguiente</a>
-                {% endif %}
-            </nav>
+        {% if filas_auditoria %}
+            <p class="admin-table-scroll-help">Desliza la tabla para ver todas las columnas.</p>
+            <div class="admin-table-wrap" tabindex="0" role="region" aria-label="Registros de auditoría">
+                <table class="admin-table audit-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Tipo de acción</th>
+                            <th scope="col">Detalle</th>
+                            <th scope="col">Responsable</th>
+                            <th scope="col">Fecha y hora</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for fila in filas_auditoria %}
+                            <tr>
+                                <td><span class="audit-type" data-tipo="{{ fila.tipo|slugify }}">{{ fila.tipo }}</span></td>
+                                <td>{{ fila.detalle }}</td>
+                                <td>{{ fila.responsable|default:"Sin registro" }}</td>
+                                <td><time datetime="{{ fila.fecha|date:'c' }}">{{ fila.fecha|date:"d-m-Y, H:i" }}</time></td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="admin-card admin-empty-state" role="status">
+                {% if tipo_filtro %}No hay registros de este tipo.{% else %}No hay registros de auditoría disponibles.{% endif %}
+            </div>
         {% endif %}
+
+        {% include "includes/paginacion_tabla.html" with pagina=registros_auditoria etiqueta="Páginas de auditoría" %}
     </section>
 </div>
 {% endblock %}

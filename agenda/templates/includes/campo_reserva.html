@@ -1,0 +1,21 @@
+<div class="campo-formulario{% if ancho_completo %} reserva-campo-ancho{% endif %}">
+    {{ campo.label_tag }}
+    {% if selector_servicio %}
+        <select class="form-control" id="{{ campo.id_for_label }}" name="{{ campo.html_name }}" required
+                {% if campo.aria_describedby %}aria-describedby="{{ campo.aria_describedby }}"{% endif %}
+                {% if campo.errors %}aria-invalid="true"{% endif %}>
+            <option value="">Selecciona un servicio</option>
+            {% for asignacion in asignaciones %}
+                <option value="{{ asignacion.pk }}" data-profesional="{{ asignacion.id_personal_id }}"
+                        {% if campo.value|stringformat:'s' == asignacion.pk|stringformat:'s' %}selected{% endif %}>
+                    {{ asignacion }}
+                </option>
+            {% endfor %}
+        </select>
+    {% else %}
+        {{ campo }}
+    {% endif %}
+    {% if campo.help_text %}<small id="{{ campo.auto_id }}_helptext">{{ campo.help_text }}</small>{% endif %}
+    {% if consultar_horarios %}<small id="estado-horarios" role="status"></small>{% endif %}
+    {{ campo.errors }}
+</div>

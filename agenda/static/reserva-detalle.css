@@ -1,0 +1,121 @@
+.reserva-detalle {
+    max-width: 1040px;
+}
+
+.reserva-detalle-panel {
+    --detalle-padding: clamp(16px, 4vw, 28px);
+    padding: 0;
+    border-radius: 18px;
+}
+
+.reserva-detalle-cabecera {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 20px var(--detalle-padding);
+    border-bottom: 1px solid var(--line);
+    border-radius: 17px 17px 0 0;
+    background: var(--soft);
+}
+
+.reserva-detalle-cabecera h2 {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.reserva-detalle-estado {
+    padding: 6px 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--dark);
+    background: #fffafc;
+    font: 700 0.8rem/1.3 "Segoe UI", sans-serif;
+}
+
+.reserva-detalle-estado.estado-confirmado {
+    border-color: var(--button-soft);
+    background: var(--button-soft);
+}
+
+.reserva-detalle-estado.estado-cancelado {
+    color: var(--danger);
+}
+
+.reserva-detalle-grupos {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+    gap: 14px;
+    padding: var(--detalle-padding);
+}
+
+.reserva-detalle-grupo {
+    min-width: 0;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+}
+
+.reserva-detalle-grupo h3 {
+    margin: 0 0 14px;
+    color: var(--dark);
+    font: 600 1.16rem/1.3 Georgia, "Times New Roman", serif;
+}
+
+.reserva-detalle-grupo dl {
+    display: grid;
+    gap: 12px;
+    margin: 0;
+    font: 0.9rem/1.4 "Segoe UI", sans-serif;
+}
+
+.reserva-detalle-grupo dt {
+    color: var(--muted);
+    font-size: 0.8rem;
+}
+
+.reserva-detalle-grupo dd {
+    margin: 2px 0 0;
+    overflow-wrap: anywhere;
+}
+
+.reserva-detalle-pago {
+    background: var(--soft);
+}
+
+.reserva-detalle-saldo {
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+    color: var(--dark);
+    font-weight: 700;
+}
+
+.reserva-detalle-acciones {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--action-gap);
+    padding: 16px var(--detalle-padding);
+    border-top: 1px solid var(--line);
+}
+
+.reserva-detalle-volver {
+    margin-inline-end: auto;
+}
+
+.reserva-detalle-eliminar {
+    border-color: var(--danger);
+    color: var(--danger);
+}
+
+.reserva-detalle-eliminar:hover {
+    background: var(--danger);
+}
+
+@media (max-width: 440px) {
+    .reserva-detalle-acciones > a {
+        flex: 1 1 100%;
+        margin: 0;
+    }
+}

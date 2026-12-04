@@ -1,10 +1,48 @@
-.audit-example-list {
-    display: grid;
-    gap: 8px;
-    color: var(--ink);
-    font: 0.84rem/1.45 "Segoe UI", sans-serif;
+.audit-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--action-gap);
+    margin: 18px 0 16px;
 }
 
-.audit-example-list p {
-    margin: 0;
+.audit-filters a {
+    text-decoration: none;
+}
+
+.audit-table td:nth-child(2) {
+    width: 55%;
+}
+
+.audit-table time {
+    white-space: nowrap;
+}
+
+.audit-type {
+    display: inline-block;
+    padding: 4px 9px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--dark);
+    background: var(--soft);
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.audit-type[data-tipo="modificacion"] {
+    background: var(--button-soft);
+}
+
+.audit-type[data-tipo="eliminacion"] {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 35%, #fff);
+    background: #fffafc;
+}
+
+@media (max-width: 480px) {
+    .audit-filters {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }

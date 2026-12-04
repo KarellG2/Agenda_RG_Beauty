@@ -4,7 +4,7 @@
 {% block title %}Profesionales | RG Beauty{% endblock %}
 
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'servicios.css' %}">
+<link rel="stylesheet" href="{% static 'servicios.css' %}?v=2">
 {% endblock %}
 
 {% block topbar %}
@@ -12,55 +12,63 @@
 {% endblock %}
 
 {% block content %}
-<div class="admin-section-page services-page">
+<div class="admin-section-page admin-table-page">
     <section aria-labelledby="professionals-title">
         <h1 class="admin-section-title" id="professionals-title">Profesionales</h1>
         <p class="admin-section-description">
             Administra el equipo y sus especialidades.
         </p>
-        <a class="primary-btn services-add-button" href="{% url 'profesional_crear' %}">
-            Crear profesional
-        </a>
+        <div class="services-toolbar">
+            <a class="primary-btn" href="{% url 'profesional_crear' %}">Crear profesional</a>
+        </div>
+
+        {% include "includes/buscador_admin.html" with id_busqueda="professional-search" etiqueta="Buscar por nombre o cargo" nombre_ruta="profesionales_admin" %}
 
         {% if profesionales %}
-            <div class="services-grid">
-                {% for profesional in profesionales %}
-                    <article class="admin-card service-item">
-                        <h2>{{ profesional.nombre }}</h2>
-                        <p class="service-category">{{ profesional.id_rol.nombre_rol }}</p>
-                        <p class="service-description">{{ profesional.credenciales }}</p>
-                        <p>{{ profesional.años_experiencia }} años de experiencia</p>
-                        {% if not profesional.usuario.is_staff or user.is_superuser or profesional.usuario_id == user.id %}
-                            <a class="btn btn-nav" href="{% url 'profesionales_editar' profesional.id_personal %}">Editar</a>
-                        {% endif %}
-                        {% if not profesional.usuario.is_superuser and profesional.usuario_id != user.id %}
-                            {% if not profesional.usuario.is_staff or user.is_superuser %}
-                                <a class="btn btn-nav" href="{% url 'profesionales_eliminar' profesional.id_personal %}">Eliminar</a>
-                            {% endif %}
-                        {% endif %}
-                    </article>
-                {% endfor %}
+            <p class="admin-table-scroll-help">Desliza la tabla para ver todas las columnas.</p>
+            <div class="admin-table-wrap" tabindex="0" role="region" aria-label="Listado de profesionales">
+                <table class="admin-table directory-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Profesional</th>
+                            <th scope="col">Cargo</th>
+                            <th scope="col">Credenciales</th>
+                            <th scope="col">Experiencia</th>
+                            <th scope="col">Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for profesional in profesionales %}
+                            <tr>
+                                <th scope="row">{{ profesional.nombre }}</th>
+                                <td>{{ profesional.id_rol.nombre_rol }}</td>
+                                <td>{{ profesional.credenciales|default:"—" }}</td>
+                                <td>{{ profesional.años_experiencia }} año{{ profesional.años_experiencia|pluralize:"s" }}</td>
+                                <td class="admin-table-action-cell">
+                                    <div class="admin-table-actions">
+                                        {% if not profesional.usuario.is_staff or user.is_superuser or profesional.usuario_id == user.id %}
+                                            <a class="btn-outline" href="{% url 'profesionales_editar' profesional.id_personal %}">Editar</a>
+                                        {% endif %}
+                                        {% if not profesional.usuario.is_superuser and profesional.usuario_id != user.id %}
+                                            {% if not profesional.usuario.is_staff or user.is_superuser %}
+                                                <a class="btn-outline" href="{% url 'profesionales_eliminar' profesional.id_personal %}">Eliminar</a>
+                                            {% endif %}
+                                        {% endif %}
+                                    </div>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
             </div>
-            <div class="pagination" >
-                <span class="steps">
-                    {% if profesionales.has_previous %}
-                    <a href="?page=1{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="btn btn-nav">&laquo; primera</a>
-                    <a href="?page={{ profesionales.previous_page_number }}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="btn btn-nav">anterior</a>
-                    {% endif %}
-                    <span class="current">
-                        pagina {{ profesionales.number }} de {{ profesionales.paginator.num_pages }}.
-                    </span>
-
-                    {% if profesionales.has_next %}
-                        <a href="?page={{ profesionales.next_page_number }}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="btn btn-nav">siguiente</a>
-                        <a href="?page={{ profesionales.paginator.num_pages }}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="btn btn-nav">última &raquo;</a>
-                    {% endif %}
-
-                </span>
-            </div>
+            {% include "includes/paginacion_tabla.html" with pagina=profesionales etiqueta="Páginas de profesionales" %}
         {% else %}
             <div class="admin-card admin-empty-state" role="status">
-                <p>Aún no hay profesionales registrados. Crea uno para poder asignarlo a un servicio.</p>
+                {% if busqueda or filtros.has_changed %}
+                    <p>No hay profesionales que coincidan con la búsqueda.</p>
+                {% else %}
+                    <p>Aún no hay profesionales registrados. Crea uno para poder asignarlo a un servicio.</p>
+                {% endif %}
             </div>
         {% endif %}
     </section>

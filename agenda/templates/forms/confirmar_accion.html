@@ -1,0 +1,30 @@
+{% extends "base_template.html" %}
+{% load static %}
+
+{% block page_styles %}
+<link rel="stylesheet" href="{% static 'confirmacion.css' %}">
+{% endblock %}
+
+{% block content %}
+<div class="cliente-page confirmacion-page">
+    <header class="cliente-page-heading">
+        <h1>{% block titulo_confirmacion %}{% endblock %}</h1>
+    </header>
+    <section class="cliente-panel confirmacion-card" aria-labelledby="confirmacion-pregunta">
+        <div class="confirmacion-cuerpo">
+            <h2 id="confirmacion-pregunta">{% block pregunta_confirmacion %}{% endblock %}</h2>
+            <div class="confirmacion-detalle">
+                {% block detalle_confirmacion %}{% endblock %}
+            </div>
+            <div class="confirmacion-aviso">
+                {% block aviso_confirmacion %}<p>Esta acción no se puede deshacer.</p>{% endblock %}
+            </div>
+        </div>
+        <form class="confirmacion-acciones" method="post">
+            {% csrf_token %}
+            <a class="btn-outline" href="{% block cancelar_url %}{% endblock %}">{% block cancelar_texto %}Cancelar{% endblock %}</a>
+            <button type="submit" class="btn-danger">{% block accion_confirmacion %}{% endblock %}</button>
+        </form>
+    </section>
+</div>
+{% endblock %}

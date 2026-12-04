@@ -1,8 +1,8 @@
 {% if reserva.gestionable_por_cliente %}
     {% if not reserva.id_abono_id %}
-        <a class="btn-outline" href="{% url 'reserva_confirmar_cliente' reserva.pk %}">Confirmar y pagar</a>
+        <a class="{% if destacar_pago %}primary-btn{% else %}btn-outline{% endif %}" href="{% url 'reserva_confirmar_cliente' reserva.pk %}">Confirmar y pagar</a>
     {% elif reserva.puede_pagar_saldo %}
-        <a class="btn-outline" href="{% url 'reserva_confirmar_cliente' reserva.pk %}">Pagar saldo</a>
+        <a class="{% if destacar_pago %}primary-btn{% else %}btn-outline{% endif %}" href="{% url 'reserva_confirmar_cliente' reserva.pk %}">Pagar saldo</a>
     {% endif %}
     <a class="btn-outline" href="{% url 'reserva_editar' reserva.pk %}">Reagendar</a>
     <a class="btn-outline" href="{% url 'reserva_eliminar' reserva.pk %}">Cancelar cita</a>

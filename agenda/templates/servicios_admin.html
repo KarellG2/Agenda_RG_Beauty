@@ -4,7 +4,7 @@
 {% block title %}Servicios | RG Beauty{% endblock %}
 
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'servicios.css' %}">
+<link rel="stylesheet" href="{% static 'servicios.css' %}?v=2">
 {% endblock %}
 
 {% block topbar %}
@@ -12,84 +12,82 @@
 {% endblock %}
 
 {% block content %}
-<div class="admin-section-page services-page">
+<div class="admin-section-page admin-table-page">
     <section aria-labelledby="services-title">
         <h1 class="admin-section-title" id="services-title">Servicios</h1>
         <p class="admin-section-description">Administra el catálogo de tratamientos. Los precios corresponden a los valores asignados a cada profesional.</p>
-        <a class="primary-btn services-add-button" href="{% url 'servicio_crear' %}">Agregar servicio</a>
-        <a class="btn-outline services-add-button" href="{% url 'categoria_servicio_crear' %}">Crear categoría</a>
+        <div class="services-toolbar">
+            <a class="primary-btn" href="{% url 'servicio_crear' %}">Agregar servicio</a>
+            <a class="btn-outline" href="{% url 'categoria_servicio_crear' %}">Crear categoría</a>
+        </div>
+
+        {% include "includes/buscador_admin.html" with id_busqueda="service-search" etiqueta="Buscar por nombre, categoría o profesional" nombre_ruta="servicios_admin" %}
 
         {% if servicios %}
-            <div class="services-grid">
-                {% for servicio in servicios %}
-                    <article class="admin-card service-item">
-                        <div class="service-details">
-                            <h2>{{ servicio.nombre_s }}</h2>
-                            {% if servicio.categoria %}
-                                <p class="service-category">{{ servicio.categoria.nombre }}</p>
-                            {% endif %}
-                            {% if servicio.descripcion %}
-                                <p class="service-description">{{ servicio.descripcion }}</p>
-                            {% endif %}
-                            {% for asignacion in servicio.personal_asignado.all %}
-                                <p class="service-assignment">
-                                    {{ asignacion.id_personal.nombre }} ·
-                                    ${{ asignacion.precio|floatformat:0 }} CLP ·
-                                    {{ asignacion.duracion_aproximada }} min
-                                </p>
-                            {% empty %}
-                                <p class="service-assignment">Sin profesional asignado</p>
-                            {% endfor %}
-                            {% if servicio.precio_minimo != None %}
-                                {% if servicio.precio_minimo == servicio.precio_maximo %}
-                                    <p>${{ servicio.precio_minimo|floatformat:0 }} CLP</p>
-                                {% else %}
-                                    <p>Desde ${{ servicio.precio_minimo|floatformat:0 }} CLP</p>
-                                {% endif %}
-                            {% else %}
-                                <p>Precio pendiente de asignar</p>
-                            {% endif %}
-                        </div>
-                        <div class="service-actions">
-                            <a class="btn-outline" href="{% url 'servicio_editar' servicio.pk %}">Editar</a>
-                            {% if user.is_staff %}
-                                <form method="post" action="{% url 'servicio_eliminar' servicio.pk %}" onsubmit="return confirm('¿Eliminar este servicio?');">
-                                    {% csrf_token %}
-                                    <button class="btn-outline" type="submit">Eliminar</button>
-                                </form>
-                            {% endif %}
-                        </div>
-                    </article>
-                {% endfor %}
+            <p class="admin-table-scroll-help">Desliza la tabla para ver todas las columnas.</p>
+            <div class="admin-table-wrap" tabindex="0" role="region" aria-label="Listado de servicios">
+                <table class="admin-table directory-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Servicio</th>
+                            <th scope="col">Categoría</th>
+                            <th scope="col">Profesionales asignados</th>
+                            <th scope="col">Precio</th>
+                            <th scope="col">Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for servicio in servicios %}
+                            <tr>
+                                <th scope="row">
+                                    {{ servicio.nombre_s }}
+                                    {% if servicio.descripcion %}
+                                        <span class="directory-detail">{{ servicio.descripcion }}</span>
+                                    {% endif %}
+                                </th>
+                                <td>{{ servicio.categoria.nombre|default:"Sin categoría" }}</td>
+                                <td>
+                                    <ul class="service-assignment-list">
+                                        {% for asignacion in servicio.personal_asignado.all %}
+                                            <li>
+                                                {{ asignacion.id_personal.nombre }}
+                                                <span class="directory-detail">${{ asignacion.precio|floatformat:0 }} CLP · {{ asignacion.duracion_aproximada }} min</span>
+                                            </li>
+                                        {% empty %}
+                                            <li class="directory-detail">Sin profesional asignado</li>
+                                        {% endfor %}
+                                    </ul>
+                                </td>
+                                <td>
+                                    {% if servicio.precio_minimo != None %}
+                                        {% if servicio.precio_minimo != servicio.precio_maximo %}Desde {% endif %}${{ servicio.precio_minimo|floatformat:0 }} CLP
+                                    {% else %}
+                                        Precio pendiente de asignar
+                                    {% endif %}
+                                </td>
+                                <td class="admin-table-action-cell">
+                                    <div class="admin-table-actions">
+                                        <a class="btn-outline" href="{% url 'servicio_editar' servicio.pk %}">Editar</a>
+                                        {% if user.is_staff %}
+                                            <a class="btn-outline" href="{% url 'servicio_eliminar' servicio.pk %}">Eliminar</a>
+                                        {% endif %}
+                                    </div>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
             </div>
-            <div class="pagination" >
-                <span class="steps">
-                    {% if servicios.has_previous %}
-                    <a href="?page=1{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="btn btn-nav">&laquo; primera</a>
-                    <a href="?page={{ servicios.previous_page_number }}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="btn btn-nav">anterior</a>
-                    {% endif %}
-                    <span class="current">
-                        pagina {{ servicios.number }} de {{ servicios.paginator.num_pages }}.
-                    </span>
-
-                    {% if servicios.has_next %}
-                        <a href="?page={{ servicios.next_page_number }}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="btn btn-nav">siguiente</a>
-                        <a href="?page={{ servicios.paginator.num_pages }}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="btn btn-nav">última &raquo;</a>
-                    {% endif %}
-
-                </span>
-            </div>
+            {% include "includes/paginacion_tabla.html" with pagina=servicios etiqueta="Páginas de servicios" %}
         {% else %}
             <div class="admin-card admin-empty-state" role="status">
-                <p>Aún no hay servicios registrados. Agrega el primero para comenzar.</p>
+                {% if busqueda or filtros.has_changed %}
+                    <p>No hay servicios que coincidan con la búsqueda.</p>
+                {% else %}
+                    <p>Aún no hay servicios registrados. Agrega el primero para comenzar.</p>
+                {% endif %}
             </div>
         {% endif %}
-
-        
-        <aside class="admin-card services-about">
-            <h2>Sobre RG Beauty</h2>
-            <p>Un espacio dedicado al cuidado personal. Reserva tu momento de bienestar desde la agenda.</p>
-        </aside>
     </section>
 </div>
 {% endblock %}

@@ -2,51 +2,71 @@
 {% load static %}
 
 {% block title %}Detalle de reserva | RG Beauty{% endblock %}
-{% block page_styles %}<link rel="stylesheet" href="{% static 'agendar-cliente.css' %}">{% endblock %}
-{% block topbar %}{% if user.is_staff %}{% include "admin_navbar.html" with active_page="agenda" %}{% endif %}{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{% static 'reserva-detalle.css' %}">{% endblock %}
+{% block topbar %}{% if vista_cliente %}{{ block.super }}{% else %}{% include "admin_navbar.html" with active_page="agenda" %}{% endif %}{% endblock %}
 
 {% block content %}
-<div class="cliente-page agenda-cliente">
+<div class="cliente-page reserva-detalle">
     <header class="cliente-page-heading">
-        <p class="cliente-eyebrow">Tus momentos</p>
         <h1>Detalle de la reserva</h1>
-        <p>Revisa los datos asociados a esta cita.</p>
     </header>
-    <section class="cliente-panel reserva-panel" aria-labelledby="reserva-detail-title">
-        <h2 id="reserva-detail-title">{{ reserva.id_personal_servicio.id_servicio.nombre_s }}</h2>
-        <dl class="reserva-detail-list">
-            <dt>Cliente</dt><dd>{{ reserva.id_cliente.nombre_c }}</dd>
-            <dt>Correo</dt><dd>{{ reserva.id_cliente.correo }}</dd>
-            <dt>Teléfono</dt><dd>{{ reserva.id_cliente.telefono }}</dd>
-            <dt>Profesional</dt><dd>{{ reserva.id_personal.nombre }}</dd>
-            <dt>Fecha</dt><dd>{{ reserva.fecha|date:"d/m/Y" }}</dd>
-            <dt>Hora</dt><dd>{{ reserva.hora|time:"H:i" }}</dd>
-            <dt>Estado</dt><dd>{% if vista_cliente %}{{ reserva.estado_cliente }}{% else %}{{ reserva.get_estado_display }}{% endif %}</dd>
-            {% if reserva.estado != 'cancelado' %}
-                <dt>Pago</dt>
-                <dd>{% if reserva.id_abono_id %}{{ reserva.monto_abono|floatformat:"2g" }} CLP{% if not reserva.id_abono.simulado %} · Verificado{% endif %}{% else %}{{ reserva.importe_pago_solicitado|floatformat:"2g" }} CLP · Pendiente de verificación{% endif %}</dd>
-                {% if reserva.id_abono.saldo_pagado %}
-                    <dt>Pago del saldo</dt><dd>{{ reserva.id_abono.saldo_pagado|floatformat:"2g" }} CLP</dd>
-                {% endif %}
-                <dt>Saldo restante</dt><dd>{{ reserva.saldo_restante|floatformat:"2g" }} CLP</dd>
-            {% elif reserva.id_abono_id %}
-                <dt>Pago de la cita cancelada</dt>
-                <dd>{{ reserva.monto_abono|floatformat:"2g" }} CLP{% if not reserva.id_abono.simulado and not vista_cliente %} · Revisar reembolso.{% endif %}</dd>
+    <section class="cliente-panel reserva-detalle-panel" aria-labelledby="reserva-detail-title">
+        <header class="reserva-detalle-cabecera">
+            <h2 id="reserva-detail-title">{{ reserva.id_personal_servicio.id_servicio.nombre_s }}</h2>
+            <span class="reserva-detalle-estado estado-{{ reserva.estado }}">
+                {% if vista_cliente %}{{ reserva.estado_cliente }}{% else %}{{ reserva.get_estado_display }}{% endif %}
+            </span>
+        </header>
+        <div class="reserva-detalle-grupos">
+            <section class="reserva-detalle-grupo" aria-labelledby="detalle-cita">
+                <h3 id="detalle-cita">Datos de la cita</h3>
+                <dl>
+                    <div><dt>Profesional</dt><dd>{{ reserva.id_personal.nombre }}</dd></div>
+                    <div><dt>Fecha</dt><dd>{{ reserva.fecha|date:"d/m/Y" }}</dd></div>
+                    <div><dt>Hora</dt><dd>{{ reserva.hora|time:"H:i" }}</dd></div>
+                </dl>
+            </section>
+            <section class="reserva-detalle-grupo" aria-labelledby="detalle-contacto">
+                <h3 id="detalle-contacto">Contacto</h3>
+                <dl>
+                    <div><dt>Cliente</dt><dd>{{ reserva.id_cliente.nombre_c }}</dd></div>
+                    <div><dt>Correo</dt><dd>{{ reserva.id_cliente.correo }}</dd></div>
+                    <div><dt>Teléfono</dt><dd>{{ reserva.id_cliente.telefono }}</dd></div>
+                </dl>
+            </section>
+            {% if reserva.estado != 'cancelado' or reserva.id_abono_id %}
+                <section class="reserva-detalle-grupo reserva-detalle-pago" aria-labelledby="detalle-pago">
+                    <h3 id="detalle-pago">Resumen de pago</h3>
+                    <dl>
+                        {% if reserva.estado != 'cancelado' %}
+                            <div>
+                                <dt>Pago</dt>
+                                <dd>{% if reserva.id_abono_id %}{{ reserva.monto_abono|floatformat:"2g" }} CLP{% if not reserva.id_abono.simulado %} · Verificado{% endif %}{% else %}{{ reserva.importe_pago_solicitado|floatformat:"2g" }} CLP · Pendiente de verificación{% endif %}</dd>
+                            </div>
+                            {% if reserva.id_abono.saldo_pagado %}
+                                <div><dt>Pago del saldo</dt><dd>{{ reserva.id_abono.saldo_pagado|floatformat:"2g" }} CLP</dd></div>
+                            {% endif %}
+                            <div class="reserva-detalle-saldo"><dt>Saldo restante</dt><dd>{{ reserva.saldo_restante|floatformat:"2g" }} CLP</dd></div>
+                        {% else %}
+                            <div>
+                                <dt>Pago de la cita cancelada</dt>
+                                <dd>{{ reserva.monto_abono|floatformat:"2g" }} CLP{% if not reserva.id_abono.simulado and not vista_cliente %} · Revisar reembolso.{% endif %}</dd>
+                            </div>
+                        {% endif %}
+                    </dl>
+                </section>
             {% endif %}
-        </dl>
-        <div class="reserva-form-actions">
+        </div>
+        <div class="reserva-detalle-acciones">
             {% if vista_cliente %}
+                <a class="btn-outline reserva-detalle-volver" href="{% url 'ver_citas_cliente' %}">Volver a mis citas</a>
                 {% include "reserva_acciones_cliente.html" %}
             {% else %}
+                <a class="btn-outline reserva-detalle-volver" href="{% url 'agendar_cita_admin' %}">Volver a la agenda</a>
+                {% if user.is_staff %}
+                    <a class="btn-outline reserva-detalle-eliminar" href="{% url 'reserva_eliminar' reserva.pk %}">Eliminar reserva</a>
+                {% endif %}
                 <a class="primary-btn" href="{% url 'reserva_editar' reserva.pk %}">Editar reserva</a>
-            {% endif %}
-            {% if user.is_staff %}
-                <a class="btn-outline" href="{% url 'reserva_eliminar' reserva.pk %}">Eliminar reserva</a>
-            {% endif %}
-            {% if user.is_staff %}
-                <a class="btn-outline" href="{% url 'agendar_cita_admin' %}">Volver a la agenda</a>
-            {% else %}
-                <a class="btn-outline" href="{% url 'ver_citas_cliente' %}">Volver a mis citas</a>
             {% endif %}
         </div>
     </section>

@@ -4,8 +4,8 @@
 {% block title %}Clientes | RG Beauty{% endblock %}
 
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'clientes.css' %}">
 <link rel="stylesheet" href="{% static 'servicios.css' %}">
+<link rel="stylesheet" href="{% static 'clientes.css' %}?v=3">
 {% endblock %}
 
 {% block topbar %}
@@ -15,55 +15,53 @@
 {% block content %}
 <div class="admin-section-page clients-page">
     <section aria-labelledby="clients-title">
-        <h1 class="admin-section-title" id="clients-title">Clientes</h1>
-        <p class="admin-section-description">Clientes y reservas registrados en la base de datos.</p>
+        <header class="clients-heading">
+            <h1 class="admin-section-title" id="clients-title">Clientes</h1>
+            <p class="admin-section-description">Consulta los datos de contacto y el estado de acceso de tus clientes.</p>
+        </header>
 
-        <form class="clients-search" role="search" method="get">
-            <label for="client-search">Buscar por nombre o contacto</label>
-            <input class="admin-page-search" id="client-search" name="q" type="search" value="{{ request.GET.q }}">
-            <button class="btn btn-nav" type="submit">Buscar</button>
-        </form>
-        
+        {% include "includes/buscador_admin.html" with id_busqueda="client-search" etiqueta="Buscar por nombre o contacto" nombre_ruta="clientes_admin" %}
+
         {% if clientes %}
             <div class="services-grid">
                 {% for cliente in clientes %}
                     <article class="admin-card service-item">
-                        <h2>{{ cliente.nombre_c }}</h2>
-                        <p class="service-description">Correo: {{ cliente.correo }}</p>
-                        <p class="service-description">Teléfono: {{ cliente.telefono }}</p>
-                        <p class="service-description">
-                            {% if cliente.usuario_id %}Cuenta registrada{% else %}Sin cuenta de acceso{% endif %}
-                        </p>
-                        <p class="service-assignment">
-                            {{ cliente.cantidad_reservas }} reserva{{ cliente.cantidad_reservas|pluralize:"s" }}
-                        </p>
-
-                        <div class="service-actions">
-                            <a href="{% url 'editar_cliente' cliente.pk %}" class="btn-outline" type="button" >Editar</a>
-                        </div>
-
+                        <header class="client-card-heading">
+                            <h2>{{ cliente.nombre_c }}</h2>
+                            <span class="client-access{% if cliente.usuario_id %} has-account{% endif %}">
+                                {% if cliente.usuario_id %}Cuenta registrada{% else %}Sin cuenta de acceso{% endif %}
+                            </span>
+                        </header>
+                        <dl class="client-contact">
+                            <dt>Correo</dt>
+                            <dd>{{ cliente.correo|default:"Sin correo" }}</dd>
+                            <dt>Teléfono</dt>
+                            <dd>{{ cliente.telefono|default:"Sin teléfono" }}</dd>
+                        </dl>
+                        <footer class="client-card-footer">
+                            <span class="client-reservas">{{ cliente.cantidad_reservas }} reserva{{ cliente.cantidad_reservas|pluralize:"s" }}</span>
+                            <a class="btn-outline" href="{% url 'editar_cliente' cliente.pk %}" aria-label="Editar a {{ cliente.nombre_c }}">Editar</a>
+                        </footer>
                     </article>
                 {% endfor %}
             </div>
 
-            <div class="pagination" >
-                <span class="steps">
+            {% if clientes.has_other_pages %}
+                <nav class="clients-pagination" aria-label="Páginas de clientes">
                     {% if clientes.has_previous %}
-                    <a href="?page=1{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="btn btn-nav">&laquo; primera</a>
-                    <a href="?page={{ clientes.previous_page_number }}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="btn btn-nav">anterior</a>
+                        <a href="{% querystring page=1 %}" class="btn-outline">Primera</a>
+                        <a href="{% querystring page=clientes.previous_page_number %}" class="btn-outline">Anterior</a>
                     {% endif %}
-                    <span class="current">
-                        pagina {{ clientes.number }} de {{ clientes.paginator.num_pages }}.
+                    <span class="clients-page-number">
+                        Página {{ clientes.number }} de {{ clientes.paginator.num_pages }}
                     </span>
 
                     {% if clientes.has_next %}
-                        <a href="?page={{ clientes.next_page_number }}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="btn btn-nav">siguiente</a>
-                        <a href="?page={{ clientes.paginator.num_pages }}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}" class="btn btn-nav">última &raquo;</a>
+                        <a href="{% querystring page=clientes.next_page_number %}" class="btn-outline">Siguiente</a>
+                        <a href="{% querystring page=clientes.paginator.num_pages %}" class="btn-outline">Última</a>
                     {% endif %}
-
-                </span>
-
-            </div>
+                </nav>
+            {% endif %}
         {% else %}
             <div class="admin-card admin-empty-state" role="status">
                 <p>No hay clientes que coincidan con la búsqueda.</p>

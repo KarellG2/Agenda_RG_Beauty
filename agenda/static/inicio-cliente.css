@@ -1,3 +1,18 @@
+.app-shell > header {
+    position: sticky;
+    top: 0;
+    z-index: 1020;
+}
+
+.inicio-cliente {
+    --inicio-padding: clamp(16px, 2.5vw, 24px);
+    max-width: 1040px;
+}
+
+.inicio-cliente .cliente-page-heading h1 {
+    overflow-wrap: anywhere;
+}
+
 .inicio-cliente-grid {
     display: grid;
     grid-template-columns: minmax(0, 1.2fr) minmax(300px, 0.8fr);
@@ -6,21 +21,100 @@
 }
 
 .cita-proxima {
-    min-height: 180px;
+    min-width: 0;
+    padding: 0;
+    border-radius: 16px;
+}
+
+.cita-proxima-cabecera {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--action-gap);
+    padding: 14px var(--inicio-padding);
+    border-bottom: 1px solid var(--line);
+    border-radius: 15px 15px 0 0;
+    background: var(--soft);
+}
+
+.cita-proxima-cabecera h2,
+.nueva-reserva h2 {
+    margin: 0;
+    color: var(--dark);
+}
+
+.cita-proxima-cabecera a {
+    text-decoration: none;
+}
+
+.cita-list {
+    margin: 0;
+    padding: 0 var(--inicio-padding);
+    list-style: none;
+}
+
+.cita-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 10px;
+    padding: 16px 0;
+    color: var(--muted);
+    font: 0.87rem/1.45 "Segoe UI", sans-serif;
+}
+
+.cita-item + .cita-item {
+    border-top: 1px solid var(--line);
+}
+
+.cita-item h3 {
+    margin: 0 0 4px;
+    color: var(--ink);
+    font: 600 1.12rem/1.3 Georgia, "Times New Roman", serif;
+}
+
+.cita-item :is(h3, p, time) {
+    overflow-wrap: anywhere;
+}
+
+.cita-item time {
+    display: block;
+    margin-top: 4px;
+    color: var(--dark);
+    font-weight: 600;
+}
+
+.cita-item-estado {
+    padding: 5px 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--dark);
+    background: var(--soft);
+    font-size: 0.76rem;
+    font-weight: 700;
+}
+
+.cita-item-estado.estado-confirmado {
+    background: var(--button-soft);
+}
+
+.cita-item-estado.estado-cancelado {
+    color: var(--danger);
+    background: #f6dfe6;
+}
+
+.cita-proxima-vacia {
+    padding: 18px var(--inicio-padding);
 }
 
 .nueva-reserva {
     display: grid;
     justify-items: start;
     gap: 10px;
-}
-
-.nueva-reserva .cliente-eyebrow {
-    margin: 0;
-}
-
-.nueva-reserva h2 {
-    margin: 0;
+    padding: var(--inicio-padding);
+    border-radius: 16px;
+    background: var(--soft);
 }
 
 .nueva-reserva .agenda-button {
@@ -72,11 +166,7 @@
 }
 
 @media (max-width: 700px) {
-    .cliente-panel {
-        padding: 18px;
-    }
-
     .inicio-cliente-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 }

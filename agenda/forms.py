@@ -33,6 +33,33 @@ class ConfiguracionAbonoForm(forms.Form):
         return self.cleaned_data['porcentaje']
 
 
+class FiltrosProfesionalesForm(forms.Form):
+    cargo = forms.ModelChoiceField(
+        queryset=Rol.objects.order_by('nombre_rol', 'pk'),
+        label='Cargo',
+        required=False,
+        empty_label='Todos los cargos',
+        widget=forms.Select(attrs={'class': 'admin-field'}),
+    )
+
+
+class FiltrosServiciosForm(forms.Form):
+    categoria = forms.ModelChoiceField(
+        queryset=CategoriaServicio.objects.order_by('nombre', 'pk'),
+        label='Categoría',
+        required=False,
+        empty_label='Todas las categorías',
+        widget=forms.Select(attrs={'class': 'admin-field'}),
+    )
+    profesional = forms.ModelChoiceField(
+        queryset=Personal.objects.filter(servicios_asignados__isnull=False).distinct().order_by('nombre', 'pk'),
+        label='Profesional asignado',
+        required=False,
+        empty_label='Todos los profesionales',
+        widget=forms.Select(attrs={'class': 'admin-field'}),
+    )
+
+
 def normalizar_telefono_chileno(telefono):
     compacto = re.sub(r'[\s-]+', '', telefono)
     if not re.fullmatch(r'\+?569[0-9]{8}', compacto):
@@ -261,10 +288,7 @@ class PersonalForm(forms.ModelForm):
         required = False,
         initial = False,
         label='Conceder permisos de administrador',
-        help_text=(
-            'Permite que este profesional pueda acceder a '
-            'funciones de administracion del sistema'
-        ),
+        help_text='Da acceso a las funciones de administración.',
         widget = forms.CheckboxInput(attrs={'class':'form-check-input'})
         )
 
@@ -719,23 +743,5 @@ class PersonalUpdateForm(PersonalForm):
         super().__init__(*args, **kwargs)
         self.fields.pop('password')
 
-    class Meta:
-        model = Personal
-        fields = [
-            'nombre',
-            'credenciales',
-            'años_experiencia',
-            'id_rol',
-        ]
-        labels = {
-        'nombre': 'Ingrese el nombre del profesional',
-        'credenciales': 'Ingrese las credenciales del profesional',
-        'años_experiencia': 'Ingrese los años de experiencia',
-        'id_rol': 'Seleccione el rol del profesional',
-        }
-        widgets = {
-            'nombre': forms.TextInput(attrs={'class': 'form-control'}),
-            'credenciales': forms.TextInput(attrs={'class': 'form-control'}),
-            'años_experiencia': forms.NumberInput(attrs={'class': 'form-control'}),
-            'id_rol': forms.Select(attrs={'class': 'form-control'}),
-        }
+    class Meta(PersonalForm.Meta):
+        fields = ['nombre', 'credenciales', 'años_experiencia', 'id_rol']

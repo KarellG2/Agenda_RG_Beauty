@@ -1,3 +1,7 @@
+.pago-cita {
+    max-width: 1040px;
+}
+
 .pago-encabezado {
     display: flex;
     align-items: center;
@@ -50,24 +54,21 @@
 
 .pago-cita-grid {
     display: grid;
-    grid-template-columns: minmax(0, 2.1fr) minmax(270px, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     align-items: start;
-    gap: 22px;
+    gap: 18px;
 }
 
 .pago-cita-grid > .cliente-panel {
     min-width: 0;
-    background: #fffafc;
     font-family: "Segoe UI", sans-serif;
-    border-radius: 18px;
-    box-shadow: 0 14px 32px rgba(66, 45, 54, 0.08);
+    border-radius: 16px;
 }
 
 .pago-selector {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
-    margin-bottom: 22px;
 }
 
 .pago-selector label,
@@ -80,6 +81,7 @@
     width: 100%;
     min-width: 0;
     min-height: 48px;
+    appearance: auto;
     background-color: var(--soft);
     border-color: var(--line);
     color: var(--ink);
@@ -89,10 +91,15 @@
     justify-self: start;
 }
 
+.pago-selector button[hidden] {
+    display: none;
+}
+
 #pago-cita-form {
     display: grid;
-    gap: 22px;
-    padding-top: 22px;
+    gap: 20px;
+    margin-top: 18px;
+    padding-top: 18px;
     border-top: 1px solid var(--line);
 }
 
@@ -121,10 +128,9 @@
 .pago-tarjetas label {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
+    gap: 10px;
     min-height: 58px;
-    padding: 14px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: 12px;
     cursor: pointer;
@@ -137,6 +143,10 @@
     grid-template-columns: auto minmax(0, 1fr);
     row-gap: 5px;
     min-height: 104px;
+}
+
+.pago-metodos span {
+    min-width: 0;
 }
 
 .pago-tarjetas label:has(input:checked) {
@@ -169,30 +179,60 @@
     padding: 5px 9px;
     border-radius: 20px;
     background: var(--button-soft);
-    white-space: nowrap;
 }
 
+.pago-aviso,
 .pago-acciones {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     flex-wrap: wrap;
-    gap: 12px;
+    gap: var(--action-gap);
 }
 
-.pago-resumen h2 {
-    margin-bottom: 16px;
-    font-size: 1.35rem;
+.pago-aviso {
+    margin-top: 16px;
 }
 
-.pago-cita-grid > .pago-resumen {
-    background: var(--dark);
-    border-color: var(--dark);
-    color: #fffafc;
+.pago-acciones {
+    justify-content: space-between;
+}
+
+.pago-cita-panel > .pago-acciones {
+    margin-top: 16px;
+}
+
+.pago-acciones .btn-outline {
+    text-decoration: none;
+}
+
+.pago-acciones .primary-btn {
+    min-width: 140px;
+}
+
+.pago-resumen {
+    padding: 0;
+}
+
+.pago-resumen-cabecera {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--line);
+    border-radius: 15px 15px 0 0;
+    background: var(--soft);
+}
+
+.pago-resumen-cabecera h2 {
+    margin: 0;
+    color: var(--dark);
+    font: 600 1.28rem/1.3 Georgia, "Times New Roman", serif;
 }
 
 .pago-resumen dl {
+    display: grid;
+    gap: 12px;
     margin: 0;
+    padding: 16px;
+    color: var(--dark);
+    font-size: 0.88rem;
 }
 
 .pago-resumen dl > div {
@@ -200,7 +240,7 @@
     justify-content: space-between;
     align-items: baseline;
     gap: 8px;
-    padding: 12px;
+    padding: 0 8px;
 }
 
 .pago-resumen dd {
@@ -210,19 +250,22 @@
 }
 
 .pago-resumen-total {
-    margin-top: 8px;
-    background: var(--button);
+    background: var(--dark);
     color: #fffafc;
     border-radius: 10px;
 }
 
-.pago-resumen-total dd {
-    font-size: 1.2rem;
+.pago-resumen dl > .pago-resumen-total {
+    padding: 12px;
 }
 
-@media (max-width: 900px) {
-    .pago-cita-grid {
-        grid-template-columns: minmax(0, 1fr);
+.pago-resumen-total dd {
+    font-size: 1.08rem;
+}
+
+@media (min-width: 900px) {
+    .pago-cita-grid:has(.pago-resumen) {
+        grid-template-columns: minmax(0, 2.1fr) minmax(270px, 1fr);
     }
 }
 
@@ -230,6 +273,27 @@
     .pago-importes,
     .pago-metodos {
         grid-template-columns: minmax(0, 1fr);
+    }
+
+    .pago-importes label {
+        min-height: auto;
+    }
+
+    .pago-acciones > :is(.btn-outline, .primary-btn) {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+}
+
+@media (max-width: 390px) {
+    .pago-encabezado {
+        gap: 10px;
+    }
+
+    .pago-icono {
+        flex-basis: 44px;
+        height: 44px;
+        border-radius: 12px;
     }
 }
 

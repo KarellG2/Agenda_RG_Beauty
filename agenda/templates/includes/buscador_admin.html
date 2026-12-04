@@ -1,0 +1,25 @@
+<form class="admin-list-search" role="search" method="get" action="{% url nombre_ruta %}">
+    <div class="admin-list-search-controls">
+        <div class="admin-list-search-field admin-list-search-query">
+            <label for="{{ id_busqueda }}">{{ etiqueta }}</label>
+            <input class="admin-page-search" id="{{ id_busqueda }}" name="q" type="search" value="{{ busqueda }}">
+        </div>
+        {% for campo in filtros %}
+            <div class="admin-list-search-field">
+                {{ campo.label_tag }}
+                {{ campo }}
+            </div>
+        {% endfor %}
+        <div class="admin-list-search-actions">
+            <button class="primary-btn" type="submit">Buscar</button>
+            {% if busqueda or filtros.has_changed %}
+                <a class="btn-outline" href="{% url nombre_ruta %}">Limpiar</a>
+            {% endif %}
+        </div>
+    </div>
+    {% if filtros.errors %}
+        <div class="admin-list-search-errors" role="alert">
+            {% for campo in filtros %}{{ campo.errors }}{% endfor %}
+        </div>
+    {% endif %}
+</form>

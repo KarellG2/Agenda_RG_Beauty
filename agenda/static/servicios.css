@@ -4,10 +4,12 @@
     gap: 10px;
 }
 
-.services-add-button {
-    display: inline-flex;
+.services-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--action-gap);
     margin: 0 0 14px;
-    text-decoration: none;
 }
 
 .service-item h2 {
@@ -21,20 +23,23 @@
     font: 0.82rem "Segoe UI", sans-serif;
 }
 
-.service-item .service-category {
-    margin-bottom: 6px;
-    color: var(--ink);
-    font-weight: 600;
+.directory-table {
+    --table-min-width: 730px;
 }
 
-.service-item .service-description {
-    margin-bottom: 8px;
+.directory-detail {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted);
+    font-weight: 400;
 }
 
-.service-item .service-assignment {
-    margin-bottom: 6px;
-    color: var(--ink);
-    font-weight: 600;
+.service-assignment-list {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
 }
 
 .tag-color-input {
@@ -68,20 +73,14 @@
     height: 18px;
 }
 
-.service-actions,
 .service-form-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: var(--action-gap);
     margin-top: 12px;
 }
 
-.service-actions form {
-    margin: 0;
-}
-
-.service-actions .btn-outline,
 .service-form-actions .btn-outline {
     text-decoration: none;
 }
@@ -90,6 +89,19 @@
     display: grid;
     max-width: 620px;
     gap: 12px;
+}
+
+.service-editor-fields {
+    display: grid;
+    gap: 16px;
+}
+
+.service-editor-assignment {
+    background: var(--soft);
+}
+
+.service-editor textarea.admin-field {
+    min-height: 100px;
 }
 
 .service-form-field {
@@ -120,22 +132,6 @@
     padding-left: 18px;
     color: var(--danger);
     font: 0.8rem "Segoe UI", sans-serif;
-}
-
-.services-about {
-    margin-top: 18px;
-}
-
-.services-about h2 {
-    margin: 0 0 8px;
-    font-size: 1.2rem;
-    font-weight: 500;
-}
-
-.services-about p {
-    margin: 0;
-    color: var(--muted);
-    font: 0.88rem/1.5 "Segoe UI", sans-serif;
 }
 
 @media (max-width: 640px) {

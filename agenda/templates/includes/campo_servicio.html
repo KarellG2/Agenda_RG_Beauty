@@ -1,0 +1,12 @@
+<div class="service-form-field">
+    {{ campo.label_tag }}
+    {{ campo }}
+    {% if campo.name == 'categoria' and not servicio %}
+        <a class="service-category-create" href="{% url 'categoria_servicio_crear' %}">¿No encuentras la categoría? Crear una nueva</a>
+    {% endif %}
+    {% if campo.name == 'personal' and not servicio %}
+        <a class="service-category-create" href="{% url 'profesional_crear' %}">¿No aparece el profesional? Crear uno nuevo</a>
+    {% endif %}
+    {% if campo.help_text %}<small id="{{ campo.auto_id }}_helptext">{{ campo.help_text }}</small>{% endif %}
+    {{ campo.errors }}
+</div>

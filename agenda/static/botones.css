@@ -1,8 +1,30 @@
-.toggle-btn {
+:root {
+    --button-height: 44px;
+    --action-gap: 12px;
+}
+
+.toggle-btn,
+.btn-nav,
+.btn-nav-admin,
+.btn-outline,
+.agenda-button,
+.primary-btn,
+.filter-submit,
+.btn-primary,
+.toggle-tab,
+.btn-danger,
+.auth-submit {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 38px;
+    min-height: var(--button-height);
+    max-width: 100%;
+    padding: 8px 16px;
+    text-align: center;
+    white-space: normal;
+}
+
+.toggle-btn {
     padding: 8px 18px;
     border: 1.5px solid var(--button);
     border-radius: 999px;
@@ -21,7 +43,6 @@
 }
 
 .btn-nav {
-    padding: 8px 16px;
     border: 1px solid var(--button);
     border-radius: 999px;
     color: var(--ink);
@@ -41,7 +62,6 @@
 }
 
 .btn-nav-admin {
-    padding: 8px 16px;
     border: 1px solid transparent;
     border-radius: 999px;
     color: var(--ink);
@@ -51,11 +71,6 @@
 }
 
 .btn-outline {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 38px;
-    padding: 0 13px;
     border: 1.5px solid var(--button);
     border-radius: 8px;
     color: var(--button);
@@ -74,11 +89,6 @@
 .primary-btn,
 .filter-submit,
 .btn-primary {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 41px;
-    padding: 0 16px;
     border: 1px solid var(--button);
     border-radius: 8px;
     color: var(--button-text);
@@ -90,9 +100,8 @@
 }
 
 .agenda-button {
-    min-width: 200px;
-    min-height: 58px;
-    padding: 0 22px;
+    min-width: min(100%, 200px);
+    padding-inline: 22px;
     border-radius: 12px;
     font-size: 1.02rem;
 }
@@ -119,8 +128,6 @@
 }
 
 .toggle-tab {
-    min-height: 38px;
-    padding: 0 14px;
     border: 2px solid transparent;
     border-radius: 8px;
     color: var(--button);
@@ -134,8 +141,40 @@
     border-color: var(--button);
 }
 
+.btn-danger {
+    border: 1px solid var(--danger);
+    border-radius: 8px;
+    color: var(--button-text);
+    background: var(--danger);
+    font: 700 0.88rem "Segoe UI", sans-serif;
+    cursor: pointer;
+    text-decoration: none;
+}
+
+.btn-danger:hover {
+    color: var(--button-text);
+    background: color-mix(in srgb, var(--danger) 85%, #000);
+}
+
+.reserva-form-actions > .primary-btn,
+.service-form-actions > .primary-btn,
+.services-toolbar > .primary-btn,
+.pago-acciones > .primary-btn {
+    width: auto;
+}
+
+.pagination .steps {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--action-gap);
+}
+
 .toggle-btn:focus-visible,
 .btn-nav:focus-within,
+.btn-outline:focus-visible,
+.btn-danger:focus-visible,
+.auth-submit:focus-visible,
 .agenda-button:focus-visible,
 .primary-btn:focus-visible,
 .filter-submit:focus-visible,

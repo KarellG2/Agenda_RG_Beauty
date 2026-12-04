@@ -1,16 +1,13 @@
-{% extends "base_template.html" %}
-{% load static %}
-{% block title %}Editar Cliente | RG Beauty{% endblock %}
+{% extends "forms/datos_cliente.html" %}
 
-{% block page_styles %}
-<link rel="stylesheet" href="{% static 'clientes.css' %}">
+{% block title %}Editar cliente | RG Beauty{% endblock %}
+{% block titulo_formulario %}Editar cliente{% endblock %}
+{% block descripcion_formulario %}Actualiza los datos de contacto de {{ cliente.nombre_c }}.{% endblock %}
+
+{% block topbar %}
+{% include "admin_navbar.html" with active_page="clientes" %}
 {% endblock %}
 
-{% block content %}
-    <h1>Editar Cliente</h1>
-    <form method="post">
-        {% csrf_token %}
-        {{ form.as_p }}
-        <button type="submit">Guardar cambios</button>
-    </form>
+{% block accion_secundaria %}
+<a class="btn-outline" href="{% url 'clientes_admin' %}">Volver a clientes</a>
 {% endblock %}

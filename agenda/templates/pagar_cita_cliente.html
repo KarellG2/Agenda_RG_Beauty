@@ -3,13 +3,12 @@
 
 {% block title %}Confirmar y pagar cita | RG Beauty{% endblock %}
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'agendar-cliente.css' %}">
-<link rel="stylesheet" href="{% static 'checkout-rg.css' %}?v=2">
+<link rel="stylesheet" href="{% static 'checkout-rg.css' %}?v=4">
 <script src="{% static 'pagar-cita.js' %}" defer></script>
 {% endblock %}
 
 {% block content %}
-<div class="cliente-page agenda-cliente pago-cita">
+<div class="cliente-page pago-cita">
     <header class="cliente-page-heading pago-encabezado">
         <span class="pago-icono" aria-hidden="true"><i></i></span>
         <div>
@@ -35,10 +34,12 @@
                 </form>
                 {% if reserva %}
                     {% if reserva.enlace_mercado_pago %}
-                        <p>Confirmación de Mercado Pago pendiente.</p>
-                        {% if pago_en_linea %}
-                            <a class="primary-btn" href="{{ reserva.enlace_mercado_pago }}">Continuar en Mercado Pago</a>
-                        {% endif %}
+                        <div class="pago-aviso">
+                            <p>Confirmación de Mercado Pago pendiente.</p>
+                            {% if pago_en_linea %}
+                                <a class="primary-btn" href="{{ reserva.enlace_mercado_pago }}">Continuar en Mercado Pago</a>
+                            {% endif %}
+                        </div>
                     {% else %}
                         <form id="pago-cita-form" method="post" action="{% url 'pagar_cita_cliente' %}">
                             {% csrf_token %}
@@ -78,9 +79,9 @@
                                 <fieldset class="pago-opciones">
                                     <legend>Elige un medio de pago</legend>
                                     <div class="pago-tarjetas pago-metodos">
-                                        <label><input type="radio" name="medio_simulado" value="tarjeta" checked> Tarjeta de crédito o débito</label>
-                                        <label><input type="radio" name="medio_simulado" value="billetera"> Billetera digital</label>
-                                        <label><input type="radio" name="medio_simulado" value="transferencia"> Transferencia bancaria</label>
+                                        <label><input type="radio" name="medio_simulado" value="tarjeta" checked><span>Tarjeta de crédito o débito</span></label>
+                                        <label><input type="radio" name="medio_simulado" value="billetera"><span>Billetera digital</span></label>
+                                        <label><input type="radio" name="medio_simulado" value="transferencia"><span>Transferencia bancaria</span></label>
                                     </div>
                                 </fieldset>
                             {% endif %}
@@ -95,13 +96,17 @@
                 <p>No tienes citas disponibles para pagar.</p>
             {% endif %}
             {% if not reserva or reserva.enlace_mercado_pago %}
-                <a class="btn-outline" href="{% url 'ver_citas_cliente' %}">Volver a mis citas</a>
+                <div class="pago-acciones">
+                    <a class="btn-outline" href="{% url 'ver_citas_cliente' %}">Volver a mis citas</a>
+                </div>
             {% endif %}
         </section>
 
         {% if reserva %}
             <aside class="cliente-panel pago-resumen" aria-labelledby="pago-resumen-titulo">
-                <h2 id="pago-resumen-titulo">Resumen de pago</h2>
+                <header class="pago-resumen-cabecera">
+                    <h2 id="pago-resumen-titulo">Resumen de pago</h2>
+                </header>
                 <dl>
                     <div><dt>Total de la cita</dt><dd>{{ reserva.precio_cita|floatformat:"2g" }} CLP</dd></div>
                     <div class="pago-resumen-total">

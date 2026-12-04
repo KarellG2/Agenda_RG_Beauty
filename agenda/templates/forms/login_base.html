@@ -1,0 +1,46 @@
+{% extends "base_template.html" %}
+{% load static %}
+
+{% block page_styles %}
+<link rel="stylesheet" href="{% static 'acceso.css' %}?v=3">
+{% endblock %}
+
+{% block topbar %}{% endblock %}
+
+{% block content %}
+<div class="access-page">
+    <section class="access-panel" aria-labelledby="login-title">
+        <header class="access-intro">
+            <a class="auth-brand" href="{% url 'home' %}" aria-label="Volver al inicio">
+                <img class="access-logo" src="{% static 'assets/Icon.png' %}" alt="" width="112" height="112">
+            </a>
+            <p class="auth-bienvenida">Bienvenida</p>
+            <a class="access-inicio" href="{% url 'acceso' %}"><span aria-hidden="true">←</span> Elegir tipo de acceso</a>
+        </header>
+
+        <div class="access-opciones auth-login">
+            <h1 id="login-title">{% block login_titulo %}{% endblock %}</h1>
+            {% block login_ayuda %}{% endblock %}
+            <form method="post" action="{% block login_url %}{% endblock %}" class="auth-form">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ next }}">
+                {% if form.non_field_errors %}
+                    <div class="auth-errors" role="alert">{{ form.non_field_errors }}</div>
+                {% endif %}
+                <div class="auth-field">
+                    <label for="{{ form.nombre.id_for_label }}">{% block login_usuario %}{% endblock %}</label>
+                    {{ form.nombre }}
+                    {{ form.nombre.errors }}
+                </div>
+                <div class="auth-field">
+                    <label for="{{ form.password.id_for_label }}">Contraseña</label>
+                    {{ form.password }}
+                    {{ form.password.errors }}
+                </div>
+                <button type="submit" class="primary-btn auth-submit">Iniciar sesión</button>
+            </form>
+            <p class="access-reserva">{% block login_alternativa %}{% endblock %}</p>
+        </div>
+    </section>
+</div>
+{% endblock %}

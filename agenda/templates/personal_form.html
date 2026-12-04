@@ -5,6 +5,7 @@
 
 {% block page_styles %}
 <link rel="stylesheet" href="{% static 'servicios.css' %}">
+<link rel="stylesheet" href="{% static 'profesional-form.css' %}">
 {% endblock %}
 
 {% block topbar %}
@@ -12,33 +13,84 @@
 {% endblock %}
 
 {% block content %}
-<div class="admin-section-page services-page">
+<div class="admin-section-page professional-page">
     <section aria-labelledby="professional-form-title">
-        <h1 class="admin-section-title" id="professional-form-title">{{ titulo }}</h1>
-        <p class="admin-section-description">
-            Registra los datos del profesional y su cargo o especialidad para poder asignarle servicios.
-        </p>
+        <header class="professional-heading">
+            <h1 class="admin-section-title" id="professional-form-title">{{ titulo }}</h1>
+            <p class="admin-section-description">
+                {% if profesional %}
+                    Actualiza la ficha de {{ profesional.nombre }}.
+                {% else %}
+                    Registra a un integrante del equipo para asignarle servicios.
+                {% endif %}
+            </p>
+        </header>
 
-        <form method="post" class="service-form" novalidate>
+        <form method="post" class="service-form professional-form{% if profesional %} professional-form-edit{% endif %}" novalidate>
             {% csrf_token %}
             {% if form.non_field_errors %}
-                <ul class="service-form-errors">{{ form.non_field_errors }}</ul>
+                <div class="professional-errors" role="alert">{{ form.non_field_errors }}</div>
             {% endif %}
-            {% for field in form %}
-                <div class="service-form-field">
-                    <label for="{{ field.id_for_label }}">{{ field.label }}</label>
-                    {{ field }}
-                    {{ field.errors }}
-                    {% if field.name == "id_rol" %}
-                        <a class="service-category-create" href="{% url 'rol_crear' %}">
-                            ¿No encuentras el cargo o especialidad? Crear uno
-                        </a>
-                    {% endif %}
+            <section class="admin-card professional-card" aria-labelledby="professional-data-title">
+                <h2 id="professional-data-title">{% if profesional %}Ficha profesional{% else %}Datos profesionales{% endif %}</h2>
+                <div class="professional-fields">
+                    {% for field in form %}
+                        {% if field.name != "password" and field.name != "puede_administrar" %}
+                            <div class="service-form-field{% if field.name == 'nombre' or field.name == 'credenciales' %} professional-field-wide{% endif %}">
+                                {{ field.label_tag }}
+                                {{ field }}
+                                {{ field.errors }}
+                                {% if field.name == 'id_rol' %}
+                                    <a class="service-category-create" href="{% url 'rol_crear' %}">Crear cargo o especialidad</a>
+                                {% endif %}
+                            </div>
+                        {% endif %}
+                    {% endfor %}
                 </div>
-            {% endfor %}
-            <div class="service-form-actions">
-                <button class="primary-btn" type="submit">{{ accion }}</button>
+            </section>
+
+            <section class="admin-card professional-access" aria-labelledby="professional-access-title">
+                <h2 id="professional-access-title">Acceso al sistema</h2>
+                {% if profesional %}
+                    <dl class="professional-access-details">
+                        <div>
+                            <dt>Estado de la cuenta</dt>
+                            <dd>
+                                {% if not profesional.usuario_id %}Sin cuenta vinculada
+                                {% elif profesional.usuario.is_active %}Activa
+                                {% else %}Inactiva{% endif %}
+                            </dd>
+                        </div>
+                        {% if profesional.usuario_id %}
+                            <div>
+                                <dt>Permisos</dt>
+                                <dd>{% if profesional.usuario.is_staff %}Administrador{% else %}Profesional{% endif %}</dd>
+                            </div>
+                        {% endif %}
+                    </dl>
+                {% else %}
+                    <div class="service-form-field">
+                        {{ form.password.label_tag }}
+                        {{ form.password }}
+                        <small id="{{ form.password.auto_id }}_helptext">{{ form.password.help_text }}</small>
+                        {{ form.password.errors }}
+                    </div>
+                    {% if form.puede_administrar %}
+                        <div class="service-form-field professional-permissions">
+                            <div class="professional-checkbox">
+                                {{ form.puede_administrar }}
+                                {{ form.puede_administrar.label_tag }}
+                            </div>
+                            <small id="{{ form.puede_administrar.auto_id }}_helptext">{{ form.puede_administrar.help_text }}</small>
+                            {{ form.puede_administrar.errors }}
+                        </div>
+                    {% endif %}
+                {% endif %}
+            </section>
+
+            <div class="service-form-actions professional-actions">
                 <a class="btn-outline" href="{% url 'profesionales_admin' %}">Cancelar</a>
+                <button class="primary-btn" type="submit">{{ accion }}</button>
             </div>
         </form>
     </section>

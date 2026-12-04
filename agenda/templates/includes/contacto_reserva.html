@@ -1,0 +1,8 @@
+<section class="reserva-form-grupo reserva-form-contacto" aria-labelledby="reserva-contacto-title">
+    <h3 id="reserva-contacto-title">Datos de contacto</h3>
+    <div class="reserva-form-campos">
+        {% include "includes/campo_reserva.html" with campo=form.nombre_cliente %}
+        {% include "includes/campo_reserva.html" with campo=form.telefono_cliente %}
+        {% include "includes/campo_reserva.html" with campo=form.correo_cliente %}
+    </div>
+</section>

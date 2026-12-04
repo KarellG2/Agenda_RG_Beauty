@@ -1,33 +1,19 @@
-{% extends "base_template.html" %}
-{% load static %}
+{% extends "forms/confirmar_accion.html" %}
 
 {% block title %}Eliminar cuenta | RG Beauty{% endblock %}
+{% block titulo_confirmacion %}Eliminar cuenta{% endblock %}
+{% block pregunta_confirmacion %}¿Desea eliminar su cuenta?{% endblock %}
+{% block topbar %}{% endblock %}
 
-
-{% block topbar %}
+{% block detalle_confirmacion %}
+<p><strong>{{ cliente.nombre_c }}</strong></p>
+<p>{{ cliente.telefono }}</p>
 {% endblock %}
 
-{% block page_styles %}<link rel="stylesheet" href="{% static 'agendar-cliente.css' %}">{% endblock %}
-
-{% block content %}
-<div class="cliente-page agenda-cliente">
-    <header class="cliente-page-heading">
-        <p class="cliente-eyebrow">Gestión de Clientes</p>
-        <h1>Eliminar cuenta</h1>
-    </header>
-    <section class="cliente-panel reserva-panel" aria-labelledby="delete-title">
-        <h2 id="delete-title">¿Desea eliminar su cuenta?</h2>
-        <p>{{ cliente.nombre_c }} - {{ cliente.telefono }}</p>
-        <p>Esta acción no se puede deshacer.</p>
-        <p>Solo puedes eliminar tu cuenta si todas tus citas están canceladas. El historial de esas citas se conserva sin tus datos de contacto.</p>
-        <div class="reserva-form-actions">
-            <form method="post">
-                {% csrf_token %}
-                <button type="submit" class="danger-btn">Sí, eliminar Cuenta</button>
-            </form>
-            <a class="btn-outline" href="{% url 'mi_cuenta' %}">Cancelar</a>
-        </div>
-    </section>
-</div>
-
+{% block aviso_confirmacion %}
+{{ block.super }}
+<p>Solo puedes eliminar tu cuenta si todas tus citas están canceladas. El historial de esas citas se conserva sin tus datos de contacto.</p>
 {% endblock %}
+
+{% block cancelar_url %}{% url 'mi_cuenta' %}{% endblock %}
+{% block accion_confirmacion %}Sí, eliminar cuenta{% endblock %}

@@ -1,0 +1,59 @@
+.confirmacion-page {
+    max-width: 680px;
+}
+
+.confirmacion-card {
+    --confirmacion-padding: clamp(18px, 4vw, 28px);
+    padding: 0;
+    border-top: 3px solid var(--clay);
+    border-radius: 16px;
+    box-shadow: 0 10px 28px rgba(66, 45, 54, 0.06);
+}
+
+.confirmacion-cuerpo {
+    display: grid;
+    gap: 14px;
+    padding: var(--confirmacion-padding);
+}
+
+.confirmacion-cuerpo h2 {
+    margin: 0;
+    color: var(--dark);
+    line-height: 1.3;
+}
+
+.confirmacion-detalle,
+.confirmacion-aviso {
+    display: grid;
+    gap: 4px;
+    overflow-wrap: anywhere;
+}
+
+.confirmacion-detalle strong {
+    color: var(--ink);
+}
+
+.confirmacion-aviso {
+    padding: 12px 14px;
+    border-left: 3px solid var(--danger);
+    border-radius: 8px;
+    background: var(--soft);
+    font: 0.86rem/1.5 "Segoe UI", sans-serif;
+}
+
+.confirmacion-acciones {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: var(--action-gap);
+    margin: 0;
+    padding: 16px var(--confirmacion-padding);
+    border-top: 1px solid var(--line);
+}
+
+@media (max-width: 460px) {
+    .confirmacion-acciones > * {
+        width: 100%;
+    }
+}

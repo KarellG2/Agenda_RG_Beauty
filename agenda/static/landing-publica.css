@@ -1,6 +1,8 @@
 .public-landing {
     --landing-cream: #fffafc;
     --landing-rose: #ead8df;
+    --landing-burgundy: #6d4657;
+    --landing-blush: #f2e8ea;
     width: min(100% - 48px, 1180px);
     margin: 0 auto;
     color: var(--ink);
@@ -13,7 +15,7 @@
     justify-content: space-between;
     gap: 18px;
     padding: 10px max(24px, calc((100% - 1180px) / 2));
-    background: #fffafc;
+    background: rgba(255, 250, 252, 0.96);
     border-bottom: 1px solid var(--line);
 }
 
@@ -32,18 +34,34 @@
     object-fit: contain;
 }
 
-.landing-topbar .toggle-btn {
+.landing-nav {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+}
+
+.landing-nav > a:not(.toggle-btn) {
+    color: var(--muted);
+    font: 600 0.88rem "Segoe UI", sans-serif;
+    text-decoration: none;
+}
+
+.landing-nav > a:not(.toggle-btn):hover {
+    color: var(--dark);
+}
+
+.landing-nav .toggle-btn {
     white-space: nowrap;
 }
 
 .landing-hero {
     position: relative;
     display: grid;
-    min-height: 440px;
+    min-height: 520px;
     grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr);
     align-items: center;
-    gap: 42px;
-    padding: 48px 0 56px;
+    gap: clamp(28px, 5vw, 70px);
+    padding: 54px 0 64px;
 }
 
 .landing-hero-copy {
@@ -53,19 +71,34 @@
 }
 
 .landing-eyebrow {
-    margin: 0 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin: 0 0 16px;
     color: var(--clay);
     font: 700 0.72rem "Segoe UI", sans-serif;
     letter-spacing: 0.14em;
     text-transform: uppercase;
 }
 
+.landing-eyebrow span {
+    width: 28px;
+    height: 1px;
+    background: var(--clay);
+}
+
 .landing-hero h1 {
-    max-width: 640px;
+    max-width: 680px;
     margin: 0 0 18px;
     color: var(--ink);
-    font-size: clamp(2.6rem, 6vw, 4.7rem);
-    line-height: 1.02;
+    font-size: clamp(3rem, 6.2vw, 5.2rem);
+    line-height: 0.98;
+    letter-spacing: -0.035em;
+}
+
+.landing-hero h1 em {
+    color: var(--clay);
+    font-weight: 400;
 }
 
 .landing-hero-copy > p:not(.landing-eyebrow) {
@@ -84,13 +117,41 @@
     margin-top: 28px;
 }
 
+.landing-trust {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: 560px;
+    gap: 16px;
+    margin-top: 30px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+}
+
+.landing-trust div {
+    display: grid;
+    gap: 3px;
+}
+
+.landing-trust strong {
+    color: var(--dark);
+    font: 700 0.82rem "Segoe UI", sans-serif;
+}
+
+.landing-trust span {
+    color: var(--muted);
+    font: 0.78rem/1.4 "Segoe UI", sans-serif;
+}
+
 .landing-actions .agenda-button,
 .landing-cta .agenda-button {
-    min-height: 50px;
     border-radius: 12px;
 }
 
 .landing-secondary-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--button-height);
+    padding: 8px 0;
     color: var(--button);
     font: 600 0.9rem "Segoe UI", sans-serif;
     text-underline-offset: 4px;
@@ -99,39 +160,37 @@
 .landing-hero-art {
     position: relative;
     display: grid;
-    min-height: 330px;
+    min-height: 410px;
     place-items: center;
     overflow: hidden;
     background:
-        radial-gradient(circle at 54% 40%, rgba(255, 250, 252, 0.88) 0 19%, transparent 19.5%),
-        linear-gradient(145deg, #ead8df, #d9bdc8);
-    border: 1px solid rgba(217, 199, 204, 0.9);
-    border-radius: 48% 48% 18px 18px;
+        radial-gradient(circle at 50% 42%, rgba(255, 250, 252, 0.95) 0 24%, transparent 24.5%),
+        linear-gradient(145deg, #ead8df, #d6bbc6);
+    border: 1px solid rgba(217, 199, 204, 0.95);
+    border-radius: 220px 220px 22px 22px;
 }
 
-.landing-art-circle {
-    position: absolute;
-    width: 75%;
+.landing-art-frame {
+    position: relative;
+    display: grid;
+    width: min(58%, 300px);
     aspect-ratio: 1;
-    border: 1px solid rgba(109, 70, 87, 0.25);
+    place-items: center;
+    background: #fff;
+    border: 1px solid rgba(93, 55, 73, 0.12);
     border-radius: 50%;
+    box-shadow: 0 18px 36px rgba(93, 55, 73, 0.09);
 }
 
-.landing-art-word {
-    color: rgba(93, 55, 73, 0.88);
-    font: 500 clamp(5rem, 11vw, 9rem)/1 Georgia, "Times New Roman", serif;
+.landing-art-monogram {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    color: var(--button);
+    font: 500 clamp(3.8rem, 7vw, 6.2rem)/1 Georgia, "Times New Roman", serif;
     letter-spacing: -0.12em;
-    transform: translateX(-0.06em);
-}
-
-.landing-art-caption {
-    position: absolute;
-    right: 18px;
-    bottom: 20px;
-    left: 18px;
-    color: var(--dark);
-    font: italic 1rem Georgia, "Times New Roman", serif;
-    text-align: center;
+    text-indent: -0.12em;
 }
 
 .landing-section {
@@ -147,7 +206,7 @@
 .landing-section-heading h2,
 .landing-cta h2 {
     margin: 0 0 9px;
-    font-size: clamp(1.8rem, 4vw, 2.5rem);
+    font-size: clamp(2rem, 4vw, 3rem);
 }
 
 .landing-section-heading > p:last-child {
@@ -155,40 +214,57 @@
     color: var(--muted);
 }
 
-.landing-service-grid,
-.landing-review-grid {
+.landing-service-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 18px;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 16px;
 }
 
-.landing-service-card,
-.landing-review {
+.landing-service-card {
+    display: flex;
+    min-height: 260px;
+    flex-direction: column;
     margin: 0;
-    padding: 22px;
+    padding: 20px;
     background: var(--landing-cream);
     border: 1px solid var(--line);
-    border-radius: 14px;
+    border-radius: 16px;
     box-shadow: 0 8px 24px rgba(66, 45, 54, 0.045);
+}
+
+.landing-service-top {
+    display: flex;
+    min-height: 42px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
 }
 
 .landing-service-mark {
     display: grid;
-    width: 38px;
-    height: 38px;
-    margin-bottom: 18px;
+    width: 40px;
+    height: 40px;
     place-items: center;
-    color: var(--button);
-    background: var(--landing-rose);
+    background: var(--landing-blush);
     border-radius: 50%;
 }
 
+.landing-service-mark span {
+    width: 11px;
+    height: 11px;
+    border: 2px solid var(--button);
+    border-radius: 50%;
+    box-shadow: 5px 0 0 -3px var(--button), -5px 0 0 -3px var(--button);
+}
+
 .landing-service-category {
-    margin: 0 0 6px;
+    margin: 0;
     color: var(--clay);
     font: 700 0.68rem "Segoe UI", sans-serif;
     letter-spacing: 0.1em;
     text-transform: uppercase;
+    text-align: right;
 }
 
 .landing-service-card h3 {
@@ -197,26 +273,42 @@
 }
 
 .landing-service-description {
-    min-height: 52px;
-    margin: 0 0 16px;
+    min-height: 48px;
+    margin: 0 0 14px;
     color: var(--muted);
     font-size: 0.92rem;
     line-height: 1.55;
 }
 
-.landing-service-price {
-    margin: 0 0 14px;
-    color: var(--ink);
-    font: 700 0.9rem "Segoe UI", sans-serif;
+.landing-service-footer {
+    display: flex;
+    align-items: end;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: auto;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
 }
 
-.landing-service-card > a {
+.landing-service-price {
+    margin: 0;
+    color: var(--ink);
+    font: 0.8rem "Segoe UI", sans-serif;
+}
+
+.landing-service-price strong {
+    display: block;
+    margin-top: 2px;
+    font-size: 1.08rem;
+}
+
+.landing-service-card > .landing-service-footer a {
     color: var(--button);
     font: 600 0.84rem "Segoe UI", sans-serif;
     text-decoration: none;
 }
 
-.landing-service-card > a:hover {
+.landing-service-card > .landing-service-footer a:hover {
     text-decoration: underline;
     text-underline-offset: 3px;
 }
@@ -239,36 +331,36 @@
     color: var(--muted);
 }
 
-.landing-testimonials {
+.landing-experience {
     padding: 42px 0 54px;
     border-top: 1px solid var(--line);
 }
 
-.landing-demo-note {
-    font: italic 0.82rem/1.5 "Segoe UI", sans-serif;
+.landing-experience-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
 }
 
-.landing-review {
-    padding: 22px;
+.landing-experience-grid article {
+    padding: 24px;
+    border-top: 1px solid var(--clay);
 }
 
-.landing-stars {
-    margin-bottom: 14px;
-    color: var(--button);
-    letter-spacing: 0.16em;
+.landing-experience-grid article > span {
+    color: var(--clay);
+    font: 700 0.72rem "Segoe UI", sans-serif;
 }
 
-.landing-review blockquote {
-    min-height: 72px;
-    margin: 0 0 16px;
-    color: var(--ink);
-    font-size: 1.02rem;
-    line-height: 1.55;
+.landing-experience-grid h3 {
+    margin: 18px 0 8px;
+    font-size: 1.25rem;
 }
 
-.landing-review figcaption {
+.landing-experience-grid p {
+    margin: 0;
     color: var(--muted);
-    font: 0.78rem "Segoe UI", sans-serif;
+    font: 0.88rem/1.55 "Segoe UI", sans-serif;
 }
 
 .landing-cta {
@@ -303,6 +395,10 @@
 }
 
 @media (max-width: 800px) {
+    .landing-nav > a:not(.toggle-btn) {
+        display: none;
+    }
+
     .landing-hero {
         min-height: auto;
         grid-template-columns: 1fr;
@@ -311,13 +407,12 @@
     }
 
     .landing-hero-art {
-        min-height: 240px;
-        border-radius: 160px 160px 18px 18px;
+        min-height: 330px;
+        border-radius: 180px 180px 18px 18px;
     }
 
-    .landing-service-grid,
-    .landing-review-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+    .landing-experience-grid {
+        grid-template-columns: 1fr;
     }
 }
 
@@ -344,13 +439,23 @@
         padding-top: 32px;
     }
 
-    .landing-service-grid,
-    .landing-review-grid {
+    .landing-trust {
         grid-template-columns: 1fr;
     }
 
-    .landing-service-description,
-    .landing-review blockquote {
+    .landing-hero h1 {
+        font-size: clamp(2.7rem, 14vw, 4rem);
+    }
+
+    .landing-hero-art {
+        min-height: 290px;
+    }
+
+    .landing-art-frame {
+        width: 220px;
+    }
+
+    .landing-service-description {
         min-height: 0;
     }
 

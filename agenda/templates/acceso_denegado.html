@@ -1,4 +1,12 @@
-<!-- Acceso denegado -->
-<h1>Acceso denegado</h1>
-<p>No tiene permisos para acceder a esta página.</p>
-<button onclick="window.history.back()">Volver</button>
+{% extends "base_template.html" %}
+
+{% block title %}Acceso denegado | RG Beauty{% endblock %}
+{% block topbar %}{% endblock %}
+
+{% block content %}
+<section class="cliente-page">
+    <h1>Acceso denegado</h1>
+    <p>No tiene permisos para acceder a esta página.</p>
+    <button type="button" class="btn-outline" onclick="window.history.back()">Volver</button>
+</section>
+{% endblock %}

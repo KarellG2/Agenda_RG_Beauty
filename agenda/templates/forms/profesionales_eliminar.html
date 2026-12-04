@@ -1,33 +1,17 @@
-{% extends "base_template.html" %}
-{% load static %}
+{% extends "forms/confirmar_accion.html" %}
 
 {% block title %}Eliminar profesional | RG Beauty{% endblock %}
-
+{% block titulo_confirmacion %}Eliminar profesional{% endblock %}
+{% block pregunta_confirmacion %}¿Deseas eliminar este profesional?{% endblock %}
 
 {% block topbar %}
 {% include "admin_navbar.html" with active_page="profesionales" %}
 {% endblock %}
 
-{% block page_styles %}<link rel="stylesheet" href="{% static 'agendar-cliente.css' %}">{% endblock %}
-
-{% block content %}
-<div class="cliente-page agenda-cliente">
-    <header class="cliente-page-heading">
-        <p class="cliente-eyebrow">Gestión de Profesionales</p>
-        <h1>Eliminar profesional</h1>
-    </header>
-    <section class="cliente-panel reserva-panel" aria-labelledby="delete-title">
-        <h2 id="delete-title">¿Deseas eliminar este profesional?</h2>
-        <p>{{ profesional.nombre }} - {{ profesional.id_rol.nombre_rol }}</p>
-        <p>Esta acción no se puede deshacer.</p>
-        <div class="reserva-form-actions">
-            <form method="post">
-                {% csrf_token %}
-                <button type="submit" class="danger-btn">Sí, eliminar Profesional</button>
-            </form>
-            <a class="btn-outline" href="{% url 'profesionales_admin' %}">Cancelar</a>
-        </div>
-    </section>
-</div>
-
+{% block detalle_confirmacion %}
+<p><strong>{{ profesional.nombre }}</strong></p>
+<p>{{ profesional.id_rol.nombre_rol }}</p>
 {% endblock %}
+
+{% block cancelar_url %}{% url 'profesionales_admin' %}{% endblock %}
+{% block accion_confirmacion %}Sí, eliminar profesional{% endblock %}

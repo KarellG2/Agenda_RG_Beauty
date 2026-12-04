@@ -2,22 +2,15 @@
 {% load static %}
 
 {% block title %}Inicio | RG Beauty{% endblock %}
-{% block topbar %}
-{% if user.is_staff %}
-    {% include "admin_navbar.html" %}
-{% endif %}
-{% endblock %}
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'inicio-cliente.css' %}">
+<link rel="stylesheet" href="{% static 'inicio-cliente.css' %}?v=3">
 {% endblock %}
 
 {% block content %}
 <div class="cliente-page inicio-cliente">
     <header class="cliente-page-heading">
-        <p class="cliente-eyebrow">Tu momento de bienestar</p>
         {% if landing_cliente %}
             <h1>Hola, {{ cliente.nombre_c }}</h1>
-            <p>Bienvenida a tu espacio RG Beauty. Aquí puedes revisar tus próximas citas y reservar tu próximo momento de cuidado.</p>
         {% else %}
             <h1>Servicios Disponibles</h1>
             <p>Reserva tu próximo momento de cuidado personal en RG Beauty.</p>
@@ -25,30 +18,35 @@
     </header>
     <div class="inicio-cliente-grid">
         <section class="cliente-panel cita-proxima" aria-labelledby="cita-proxima-title">
-            <h2 id="cita-proxima-title">Próximas citas</h2>
+            <header class="cita-proxima-cabecera">
+                <h2 id="cita-proxima-title">Próximas citas</h2>
+                {% if citas %}<a class="btn-outline" href="{% url 'ver_citas_cliente' %}">Ver mis citas</a>{% endif %}
+            </header>
             {% if citas %}
-            <ul class="cita-list">
-                {% for cita in citas %}
-                <li class="cita-item">
-                    <h3>{{ cita.id_personal_servicio.id_servicio.nombre_s }}</h3>
-                    <p>{{ cita.fecha|date:"d/m/Y" }} a las {{ cita.hora|time:"H:i" }}</p>
-                    <p>Profesional: {{ cita.id_personal.nombre }}</p>
-                    <p>Estado: {{ cita.get_estado_display }}</p>
-                </li>
-                {% endfor %}
-            </ul>
+                <ul class="cita-list">
+                    {% for cita in citas %}
+                        <li class="cita-item">
+                            <div>
+                                <h3>{{ cita.id_personal_servicio.id_servicio.nombre_s }}</h3>
+                                <p>{{ cita.id_personal.nombre }}</p>
+                                <time datetime="{{ cita.fecha|date:'Y-m-d' }}T{{ cita.hora|time:'H:i' }}">
+                                    {{ cita.fecha|date:"d/m/Y" }} a las {{ cita.hora|time:"H:i" }}
+                                </time>
+                            </div>
+                            <span class="cita-item-estado estado-{{ cita.estado }}">{{ cita.get_estado_display }}</span>
+                        </li>
+                    {% endfor %}
+                </ul>
             {% else %}
-                <p>Aún no tienes próximas citas. Tu momento de bienestar empieza aquí.</p>
+                <p class="cita-proxima-vacia">Aún no tienes próximas citas.</p>
             {% endif %}
         </section>
 
-        <!-- Panel de nueva reserva -->
         <aside class="cliente-panel nueva-reserva" aria-labelledby="nueva-reserva-title">
-            <p class="cliente-eyebrow">Un momento para ti</p>
             <h2 id="nueva-reserva-title">Agenda una cita</h2>
             <p>Elige tu tratamiento y encuentra un horario que te acomode.</p>
             <a href="{% url 'agendar_cita' %}" class="agenda-button">Agendar cita</a>
         </aside>
     </div>
 </div>
-{% endblock %}      
+{% endblock %}

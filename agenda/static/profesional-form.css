@@ -1,0 +1,168 @@
+.professional-page {
+    max-width: 1040px;
+}
+
+.professional-page-compact {
+    max-width: 760px;
+}
+
+.professional-heading {
+    margin-bottom: 22px;
+}
+
+.professional-heading .admin-section-title {
+    font-size: clamp(1.85rem, 4vw, 2.35rem);
+}
+
+.professional-heading .admin-section-description {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.professional-form {
+    max-width: none;
+    grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 18px;
+}
+
+.professional-form-edit {
+    grid-template-columns: minmax(0, 1fr) minmax(230px, 0.42fr);
+}
+
+.professional-form-single {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.professional-form-single .professional-card {
+    display: grid;
+    gap: 16px;
+}
+
+.professional-form-single textarea.admin-field {
+    min-height: 110px;
+}
+
+.professional-card,
+.professional-access {
+    min-width: 0;
+    padding: clamp(16px, 3vw, 24px);
+    border-color: var(--line);
+    border-radius: 16px;
+}
+
+.professional-form-edit .professional-access {
+    box-shadow: none;
+}
+
+.professional-form-edit .professional-card {
+    border-top: 3px solid var(--clay);
+}
+
+.professional-access {
+    background: var(--soft);
+}
+
+.professional-form h2 {
+    margin: 0 0 16px;
+    color: var(--dark);
+    font: 600 1.28rem/1.3 Georgia, "Times New Roman", serif;
+}
+
+.professional-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 16px;
+}
+
+.professional-field-wide,
+.professional-errors,
+.professional-actions {
+    grid-column: 1 / -1;
+}
+
+.professional-form .admin-field {
+    min-height: var(--button-height);
+}
+
+.professional-form .service-form-field small {
+    line-height: 1.45;
+}
+
+.professional-permissions {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+}
+
+.professional-checkbox {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+
+.professional-checkbox input {
+    flex: 0 0 auto;
+    margin: 0;
+    accent-color: var(--button);
+}
+
+.professional-access-details {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    font: 0.85rem/1.4 "Segoe UI", sans-serif;
+}
+
+.professional-access-details > div {
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+}
+
+.professional-access-details dt {
+    color: var(--muted);
+}
+
+.professional-access-details dd {
+    margin: 4px 0 0;
+    color: var(--dark);
+    font-weight: 600;
+}
+
+.professional-errors .errorlist {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--danger);
+}
+
+.professional-form .professional-actions {
+    justify-content: flex-end;
+    margin: 0;
+}
+
+.professional-form-edit .professional-actions {
+    grid-column: 1;
+}
+
+.professional-form-single .professional-actions {
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+}
+
+@media (max-width: 740px) {
+    .professional-form,
+    .professional-fields {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 420px) {
+    .professional-actions > :is(.btn-outline, .primary-btn) {
+        flex: 1 1 0;
+    }
+
+    .professional-form-single .professional-actions > :is(.btn-outline, .primary-btn) {
+        flex-basis: 100%;
+    }
+}

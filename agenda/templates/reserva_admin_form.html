@@ -3,13 +3,13 @@
 
 {% block title %}{% if reagendar %}Reagendar cita{% else %}Editar reserva{% endif %} | RG Beauty{% endblock %}
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'agendar-cliente.css' %}">
+<link rel="stylesheet" href="{% static 'agendar-cliente.css' %}?v=3">
 {% if reagendar %}<script src="{% static 'reagendar-cita.js' %}?v=2" defer></script>{% endif %}
 {% endblock %}
-{% block topbar %}{% if es_admin %}{% include "admin_navbar.html" with active_page="agenda" %}{% endif %}{% endblock %}
+{% block topbar %}{% if reagendar %}{{ block.super }}{% else %}{% include "admin_navbar.html" with active_page="agenda" %}{% endif %}{% endblock %}
 
 {% block content %}
-<div class="cliente-page agenda-cliente">
+<div class="cliente-page agenda-cliente{% if reagendar %} agenda-cliente-compacta{% endif %}">
     <header class="cliente-page-heading">
         <p class="cliente-eyebrow">Gestión de citas</p>
         {% if reagendar %}
@@ -21,30 +21,48 @@
         {% endif %}
     </header>
     <section class="cliente-panel reserva-panel" aria-labelledby="reserva-edit-title">
-        <h2 id="reserva-edit-title">Reserva de {{ reserva.id_cliente.nombre_c }}</h2>
-        {% if es_admin and not reserva.id_abono_id %}
-            <p>Pago por verificar · {{ reserva.etiqueta_pago }} · {{ reserva.importe_pago_solicitado|floatformat:"2g" }} CLP.</p>
-            {% if reserva.enlace_mercado_pago %}
-                <p>La cita se confirmará cuando Mercado Pago apruebe el pago.</p>
-            {% else %}
-                <p>Selecciona «Confirmado» solo después de verificar el pago.</p>
-            {% endif %}
-        {% endif %}
-        <form class="reserva-form reserva-edicion" method="post"{% if reagendar %} data-horarios{% endif %}>
+        <header class="reserva-panel-cabecera">
+            <h2 id="reserva-edit-title">Reserva de {{ reserva.id_cliente.nombre_c }}</h2>
+        </header>
+        <form class="reserva-form" method="post"{% if reagendar %} data-horarios{% endif %}>
             {% csrf_token %}
-            {% if form.non_field_errors %}<div class="alert alert-danger" role="alert">{{ form.non_field_errors }}</div>{% endif %}
-            {% for field in form %}
-                <div class="campo-formulario">
-                    {{ field.label_tag }}
-                    {{ field }}
-                    {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}
-                    {% if reagendar and field.name == 'hora' %}<small id="estado-horarios" role="status"></small>{% endif %}
-                    {{ field.errors }}
-                </div>
-            {% endfor %}
+            <div class="reserva-form-cuerpo">
+                {% if form.non_field_errors %}
+                    <div class="alert alert-danger reserva-form-error" role="alert">{{ form.non_field_errors }}</div>
+                {% endif %}
+                {% if reagendar %}
+                    <div class="reserva-form-campos">
+                        {% include "includes/campo_reserva.html" with campo=form.fecha %}
+                        {% include "includes/campo_reserva.html" with campo=form.hora consultar_horarios=True %}
+                    </div>
+                {% else %}
+                    {% if es_admin and not reserva.id_abono_id %}
+                        <div class="reserva-form-aviso">
+                            <strong>Pago por verificar · {{ reserva.etiqueta_pago }} · {{ reserva.importe_pago_solicitado|floatformat:"2g" }} CLP.</strong>
+                            {% if reserva.enlace_mercado_pago %}
+                                <p>La cita se confirmará cuando Mercado Pago apruebe el pago.</p>
+                            {% else %}
+                                <p>Selecciona «Confirmado» solo después de verificar el pago.</p>
+                            {% endif %}
+                        </div>
+                    {% endif %}
+                    <section class="reserva-form-grupo" aria-labelledby="reserva-horario-title">
+                        <h3 id="reserva-horario-title">Datos de la cita</h3>
+                        <div class="reserva-form-campos">
+                            {% include "includes/campo_reserva.html" with campo=form.id_personal_servicio ancho_completo=True %}
+                            {% include "includes/campo_reserva.html" with campo=form.fecha %}
+                            {% include "includes/campo_reserva.html" with campo=form.hora %}
+                            {% if form.estado %}
+                                {% include "includes/campo_reserva.html" with campo=form.estado ancho_completo=True %}
+                            {% endif %}
+                        </div>
+                    </section>
+                    {% include "includes/contacto_reserva.html" %}
+                {% endif %}
+            </div>
             <div class="reserva-form-actions">
-                <button type="submit" class="primary-btn">Guardar cambios</button>
                 <a class="btn-outline" href="{% url 'reserva_detalle' reserva.pk %}">Cancelar</a>
+                <button type="submit" class="primary-btn">Guardar cambios</button>
             </div>
         </form>
     </section>

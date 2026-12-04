@@ -1,0 +1,42 @@
+{% extends "base_template.html" %}
+{% load static %}
+
+{% block page_styles %}
+<link rel="stylesheet" href="{% static 'cuenta-cliente.css' %}?v=2">
+{% endblock %}
+
+{% block content %}
+<div class="cliente-page cuenta-cliente">
+    <header class="cliente-page-heading">
+        <h1>{% block titulo_formulario %}{% endblock %}</h1>
+        <p>{% block descripcion_formulario %}{% endblock %}</p>
+    </header>
+
+    <section class="cliente-panel cuenta-panel" aria-labelledby="cuenta-title">
+        <header class="cuenta-panel-heading">
+            <h2 id="cuenta-title">Datos personales</h2>
+        </header>
+        <form class="cuenta-form" method="post">
+            {% csrf_token %}
+            <div class="cuenta-campos">
+                {% if form.non_field_errors %}
+                    <div class="cuenta-error" role="alert">{{ form.non_field_errors }}</div>
+                {% endif %}
+
+                {% for field in form %}
+                    <div class="campo-formulario">
+                        {{ field.label_tag }}
+                        {{ field }}
+                        {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}
+                        {{ field.errors }}
+                    </div>
+                {% endfor %}
+            </div>
+            <div class="cuenta-acciones">
+                <button type="submit" class="primary-btn">Guardar cambios</button>
+                {% block accion_secundaria %}{% endblock %}
+            </div>
+        </form>
+    </section>
+</div>
+{% endblock %}

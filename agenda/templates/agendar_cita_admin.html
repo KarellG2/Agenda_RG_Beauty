@@ -1,6 +1,9 @@
 {% extends "base_template.html" %}
+{% load static %}
 
 {% block title %}Agenda centralizada | RG Beauty{% endblock %}
+
+{% block page_styles %}<link rel="stylesheet" href="{% static 'agenda-admin.css' %}">{% endblock %}
 
 {% block topbar %}
 {% include "admin_navbar.html" with active_page="agenda" %}
@@ -54,78 +57,91 @@
         </div>
     </section>
 
-    <section class="panel filters-panel">
-        <h2>Buscar y gestionar citas</h2>
+    <section aria-labelledby="agenda-search-title">
+        <div class="agenda-filter-card">
+            <header class="agenda-filter-heading">
+                <h2 id="agenda-search-title">Buscar y gestionar citas</h2>
+            </header>
 
-        <form class="filters-grid" method="get">
-            <input type="hidden" name="vista" value="{{ vista }}">
-            <div class="filter-field">
-                <label for="filter-fecha">{% if vista == 'semanal' %}Fecha de la semana{% else %}Fecha{% endif %}</label>
-                <input id="filter-fecha" name="fecha" type="date" value="{{ fecha_seleccionada|date:'Y-m-d' }}">
-            </div>
-
-            <div class="filter-field">
-                <label for="filter-cliente">Cliente</label>
-                <input id="filter-cliente" name="cliente" type="search" value="{{ cliente_busqueda }}">
-            </div>
-
-            <div class="filter-field">
-                <label for="filter-servicio">Servicio</label>
-                <select id="filter-servicio" name="servicio">
-                    <option value="">Todos los servicios</option>
-                    {% for servicio in servicios %}
-                        <option value="{{ servicio.pk }}"{% if servicio_filtro == servicio.pk|stringformat:'s' %} selected{% endif %}>{{ servicio.nombre_s }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-
-            {% if not es_profesional_actual %}
+            <form class="filters-grid" method="get" aria-labelledby="agenda-search-title">
+                <input type="hidden" name="vista" value="{{ vista }}">
                 <div class="filter-field">
-                    <label for="filter-profesional">Profesional</label>
-                    <select id="filter-profesional" name="profesional">
-                        <option value="">Todos los profesionales</option>
-                        {% for profesional in profesionales %}
-                            <option value="{{ profesional.pk }}"{% if profesional_filtro == profesional.pk|stringformat:'s' %} selected{% endif %}>{{ profesional.nombre }}</option>
+                    <label for="filter-fecha">{% if vista == 'semanal' %}Fecha de la semana{% else %}Fecha{% endif %}</label>
+                    <input id="filter-fecha" name="fecha" type="date" value="{{ fecha_seleccionada|date:'Y-m-d' }}">
+                </div>
+
+                <div class="filter-field">
+                    <label for="filter-cliente">Cliente</label>
+                    <input id="filter-cliente" name="cliente" type="search" placeholder="Buscar por nombre" value="{{ cliente_busqueda }}">
+                </div>
+
+                <div class="filter-field">
+                    <label for="filter-servicio">Servicio</label>
+                    <select id="filter-servicio" name="servicio">
+                        <option value="">Todos los servicios</option>
+                        {% for servicio in servicios %}
+                            <option value="{{ servicio.pk }}"{% if servicio_filtro == servicio.pk|stringformat:'s' %} selected{% endif %}>{{ servicio.nombre_s }}</option>
                         {% endfor %}
                     </select>
                 </div>
-            {% endif %}
 
-            <div class="filter-field">
-                <label for="filter-estado">Estado</label>
-                <select id="filter-estado" name="estado">
-                    <option value="">Todos los estados</option>
-                    {% for value, label in estados %}
-                        <option value="{{ value }}"{% if estado_filtro == value %} selected{% endif %}>{{ label }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div class="filter-field">
-                <label for="filter-pago">Pago</label>
-                <select id="filter-pago" name="pago">
-                    <option value="">Todos los pagos</option>
-                    {% for value, label in opciones_pago %}
-                        <option value="{{ value }}"{% if pago_filtro == value %} selected{% endif %}>{{ label }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div class="filter-actions">
-                <button type="submit" class="filter-submit">Aplicar filtros</button>
-                <a href="{% url 'agendar_cita_admin' %}?vista={{ vista }}">Limpiar filtros</a>
-            </div>
-        </form>
+                {% if not es_profesional_actual %}
+                    <div class="filter-field">
+                        <label for="filter-profesional">Profesional</label>
+                        <select id="filter-profesional" name="profesional">
+                            <option value="">Todos los profesionales</option>
+                            {% for profesional in profesionales %}
+                                <option value="{{ profesional.pk }}"{% if profesional_filtro == profesional.pk|stringformat:'s' %} selected{% endif %}>{{ profesional.nombre }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                {% endif %}
+
+                <div class="filter-field">
+                    <label for="filter-estado">Estado</label>
+                    <select id="filter-estado" name="estado">
+                        <option value="">Todos los estados</option>
+                        {% for value, label in estados %}
+                            <option value="{{ value }}"{% if estado_filtro == value %} selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="filter-field">
+                    <label for="filter-pago">Pago</label>
+                    <select id="filter-pago" name="pago">
+                        <option value="">Todos los pagos</option>
+                        {% for value, label in opciones_pago %}
+                            <option value="{{ value }}"{% if pago_filtro == value %} selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="filter-actions">
+                    <a class="btn-outline" href="{% url 'agendar_cita_admin' %}?vista={{ vista }}">Limpiar filtros</a>
+                    <button type="submit" class="filter-submit">Aplicar filtros</button>
+                </div>
+            </form>
+        </div>
 
         {% if error_filtro %}
-            <p class="filters-empty" role="alert">{{ error_filtro }}</p>
+            <p class="filters-empty agenda-filter-error" role="alert">{{ error_filtro }}</p>
         {% endif %}
 
         <div id="resultados-citas" class="appointment-results" aria-live="polite">
             {% for reserva in reservas %}
                 <article class="appointment-item">
-                    <div>
+                    <div class="appointment-summary">
                         <h3>{{ reserva.id_cliente.nombre_c }}</h3>
                         <p>{{ reserva.id_personal_servicio.id_servicio.nombre_s }} · {{ reserva.id_personal.nombre }}</p>
-                        <p>{{ reserva.fecha|date:'d-m-Y' }} · {{ reserva.hora|time:'H:i' }} · {{ reserva.id_cliente.telefono }} · {{ reserva.id_cliente.correo }}</p>
+                        <time datetime="{{ reserva.fecha|date:'Y-m-d' }}T{{ reserva.hora|time:'H:i' }}">
+                            {{ reserva.fecha|date:'d-m-Y' }} · {{ reserva.hora|time:'H:i' }}
+                        </time>
+                    </div>
+                    <div class="appointment-contact">
+                        <p>{{ reserva.id_cliente.telefono }}</p>
+                        <p>{{ reserva.id_cliente.correo }}</p>
+                    </div>
+                    <div class="appointment-payment">
+                        <span class="appointment-status status-{{ reserva.estado }}">{{ reserva.get_estado_display }}</span>
                         {% if reserva.estado != 'cancelado' %}
                             {% if not reserva.id_abono_id %}
                                 <p>Sin pago</p>
@@ -139,12 +155,11 @@
                             <p>Cita cancelada con pago. Revisar reembolso.</p>
                         {% endif %}
                     </div>
-                    <span class="appointment-status status-{{ reserva.estado }}">{{ reserva.get_estado_display }}</span>
                     <div class="appointment-actions">
                         <a class="btn-outline" href="{% url 'reserva_detalle' reserva.pk %}">Detalle</a>
                         <a class="btn-outline" href="{% url 'reserva_editar' reserva.pk %}">Editar</a>
                         {% if user.is_staff %}
-                            <a class="btn-outline" href="{% url 'reserva_eliminar' reserva.pk %}">Eliminar</a>
+                            <a class="btn-outline appointment-delete" href="{% url 'reserva_eliminar' reserva.pk %}">Eliminar</a>
                         {% endif %}
                     </div>
                 </article>

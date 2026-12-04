@@ -12,58 +12,79 @@
             <img src="{% static 'assets/Icon.png' %}" alt="">
             <span>RG Beauty</span>
         </a>
-        <a class="toggle-btn" href="{% url 'acceso' %}">Iniciar sesión</a>
+        <nav class="landing-nav" aria-label="Navegación principal">
+            <a href="#servicios">Servicios</a>
+            <a href="#experiencia">Nuestra experiencia</a>
+            <a class="toggle-btn" href="{% url 'acceso' %}">Iniciar sesión</a>
+        </nav>
     </div>
 {% endif %}
 {% endblock %}
 
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'landing-publica.css' %}">
+<link rel="stylesheet" href="{% static 'landing-publica.css' %}?v=4">
 {% endblock %}
 
 {% block content %}
 <div class="public-landing">
     <section class="landing-hero">
         <div class="landing-hero-copy">
-            <p class="landing-eyebrow">RG Beauty · Belleza y bienestar</p>
-            <h1>Un momento para ti, una belleza que se siente.</h1>
-            <p>Descubre nuestros tratamientos y reserva una experiencia pensada para que te sientas bien por dentro y por fuera.</p>
+            <p class="landing-eyebrow"><span></span> Belleza y bienestar</p>
+            <h1>Tu momento de cuidado,<br><em>hecho con calma.</em></h1>
+            <p>Descubre tratamientos pensados para realzar tu belleza natural y reserva tu próxima experiencia de forma sencilla.</p>
             <div class="landing-actions">
                 <a class="agenda-button" href="{% url 'agendar_cita' %}">Reserva tu hora</a>
                 <a class="landing-secondary-link" href="#servicios">Conoce nuestros servicios</a>
             </div>
+            <div class="landing-trust" aria-label="Beneficios de RG Beauty">
+                <div>
+                    <strong>Reserva fácil</strong>
+                    <span>Elige tu tratamiento y horario</span>
+                </div>
+                <div>
+                    <strong>Atención cercana</strong>
+                    <span>Una experiencia personalizada</span>
+                </div>
+            </div>
         </div>
-        <div class="landing-hero-art" aria-hidden="true">
-            <span class="landing-art-circle"></span>
-            <span class="landing-art-word">RG</span>
-            <span class="landing-art-caption">Un espacio para florecer</span>
+        <div class="landing-hero-art">
+            <div class="landing-art-frame">
+                <span class="landing-art-monogram" aria-label="RG Beauty">RG</span>
+            </div>
         </div>
     </section>
 
     <section class="landing-section" id="servicios" aria-labelledby="services-title">
         <header class="landing-section-heading">
-            <p class="landing-eyebrow">Nuestros cuidados</p>
-            <h2 id="services-title">Servicios para sentirte bien</h2>
-            <p>Explora los tratamientos disponibles en RG Beauty.</p>
+            <p class="landing-eyebrow">Nuestros tratamientos</p>
+            <h2 id="services-title">Encuentra tu próximo cuidado</h2>
         </header>
 
         <div class="landing-service-grid">
             {% for servicio in servicios %}
                 <article class="landing-service-card">
-                    <span class="landing-service-mark" aria-hidden="true">✦</span>
-                    {% if servicio.categoria %}
-                        <p class="landing-service-category">{{ servicio.categoria.nombre }}</p>
-                    {% endif %}
-                    <h3>{{ servicio.nombre_s }}</h3>
-                    <p class="landing-service-description">{{ servicio.descripcion }}</p>
-                    <p class="landing-service-price">
-                        {% if servicio.precio_minimo != None %}
-                            Desde ${{ servicio.precio_minimo|floatformat:0 }} CLP
-                        {% else %}
-                            Consulta disponibilidad y precio al reservar
+                    <div class="landing-service-top">
+                        <span class="landing-service-mark" aria-hidden="true">
+                            <span></span>
+                        </span>
+                        {% if servicio.categoria %}
+                            <p class="landing-service-category">{{ servicio.categoria.nombre }}</p>
                         {% endif %}
-                    </p>
-                    <a href="{% url 'agendar_cita' %}">Reservar este servicio <span aria-hidden="true">→</span></a>
+                    </div>
+                    <h3>{{ servicio.nombre_s }}</h3>
+                    {% if servicio.descripcion %}
+                        <p class="landing-service-description">{{ servicio.descripcion }}</p>
+                    {% endif %}
+                    <div class="landing-service-footer">
+                        <p class="landing-service-price">
+                            {% if servicio.precio_minimo != None %}
+                                Desde <strong>${{ servicio.precio_minimo|floatformat:0 }}</strong>
+                            {% else %}
+                                Precio al reservar
+                            {% endif %}
+                        </p>
+                        <a href="{% url 'agendar_cita' %}" aria-label="Reservar {{ servicio.nombre_s }}">Reservar <span aria-hidden="true">→</span></a>
+                    </div>
                 </article>
             {% empty %}
                 <div class="landing-empty">
@@ -74,28 +95,27 @@
         </div>
     </section>
 
-    <section class="landing-testimonials" aria-labelledby="testimonials-title">
+    <section class="landing-experience" id="experiencia" aria-labelledby="experience-title">
         <header class="landing-section-heading">
-            <p class="landing-eyebrow">Palabras bonitas</p>
-            <h2 id="testimonials-title">Un espacio para dedicarte tiempo</h2>
-            <p class="landing-demo-note">Testimonios de ejemplo para mostrar el diseño; no son reseñas de clientes reales.</p>
+            <p class="landing-eyebrow">La experiencia RG</p>
+            <h2 id="experience-title">Todo pensado para que te relajes</h2>
         </header>
-        <div class="landing-review-grid">
-            <figure class="landing-review">
-                <div class="landing-stars" aria-label="Cinco estrellas">★★★★★</div>
-                <blockquote>“Un ratito para mí en un espacio tranquilo y acogedor.”</blockquote>
-                <figcaption>Clienta de ejemplo</figcaption>
-            </figure>
-            <figure class="landing-review">
-                <div class="landing-stars" aria-label="Cinco estrellas">★★★★★</div>
-                <blockquote>“Me encantó poder elegir un servicio y horario de forma sencilla.”</blockquote>
-                <figcaption>Clienta de ejemplo</figcaption>
-            </figure>
-            <figure class="landing-review">
-                <div class="landing-stars" aria-label="Cinco estrellas">★★★★★</div>
-                <blockquote>“Una experiencia cálida, pensada para salir sintiéndome renovada.”</blockquote>
-                <figcaption>Clienta de ejemplo</figcaption>
-            </figure>
+        <div class="landing-experience-grid">
+            <article>
+                <span>01</span>
+                <h3>Elige tu cuidado</h3>
+                <p>Explora los servicios disponibles y selecciona el tratamiento que necesitas.</p>
+            </article>
+            <article>
+                <span>02</span>
+                <h3>Reserva tu horario</h3>
+                <p>Encuentra una hora disponible y confirma tu cita desde un solo lugar.</p>
+            </article>
+            <article>
+                <span>03</span>
+                <h3>Disfruta el momento</h3>
+                <p>Nos encargamos de los detalles para que puedas dedicarte tiempo a ti.</p>
+            </article>
         </div>
     </section>
 

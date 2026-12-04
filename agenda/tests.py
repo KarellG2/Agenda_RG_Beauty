@@ -215,6 +215,36 @@ class ServicioAdminTests(TestCase):
         self.client.logout()
         self.assertRedirects(self.client.get(auditoria), f'{reverse("login")}?next={auditoria}')
 
+    def test_auditoria_clasifica_registros_y_conserva_el_filtro_al_paginar(self):
+        url = reverse('auditoria_admin')
+        RegistrosAuditoria.objects.create(accion='Se cambió el abono del 20 % al 30 %. · Usuario: administradora')
+        RegistrosAuditoria.objects.bulk_create([
+            RegistrosAuditoria(accion=f'Se actualizó la reserva #{numero}.', id_personal=self.personal)
+            for numero in range(10)
+        ])
+        RegistrosAuditoria.objects.bulk_create([
+            RegistrosAuditoria(accion='Se creó un servicio.', id_personal=self.personal),
+            RegistrosAuditoria(accion='Se eliminó un servicio.', id_personal=self.personal),
+            RegistrosAuditoria(accion='Acción histórica', id_personal=self.personal),
+        ])
+
+        for tipo, etiqueta in (('creacion', 'Creación'), ('eliminacion', 'Eliminación')):
+            with self.subTest(tipo=tipo):
+                respuesta = self.client.get(url, {'tipo': tipo})
+                self.assertContains(respuesta, '<th scope="col">Responsable</th>', html=True)
+                self.assertEqual([fila['tipo'] for fila in respuesta.context['filas_auditoria']], [etiqueta])
+
+        primera = self.client.get(url, {'tipo': 'modificacion'})
+        self.assertEqual(len(primera.context['filas_auditoria']), 10)
+        self.assertContains(primera, 'href="?tipo=modificacion&amp;page=2"')
+
+        segunda = self.client.get(url, {'tipo': 'modificacion', 'page': 2})
+        fila, = segunda.context['filas_auditoria']
+        self.assertEqual(fila['tipo'], 'Modificación')
+        self.assertEqual(fila['detalle'], 'Se cambió el abono del 20 % al 30 %.')
+        self.assertEqual(fila['responsable'], 'administradora')
+        self.assertContains(self.client.get(url), 'Otra acción')
+
     def test_crear_rol_permite_luego_crear_profesional_con_ese_rol(self):
         response_rol = self.client.post(reverse('rol_crear'), {
             'nombre_rol': 'Cosmetóloga',
@@ -260,6 +290,34 @@ class ServicioAdminTests(TestCase):
             response,
             f'href="{reverse("profesionales_editar", args=[self.personal.pk])}"',
         )
+
+    def test_buscar_profesionales_por_nombre_o_cargo(self):
+        especialidad = Rol.objects.create(nombre_rol='Colorista')
+        otro = Personal.objects.create(nombre='Bárbara Vega', id_rol=especialidad, años_experiencia=2)
+        url = reverse('profesionales_admin')
+
+        for busqueda, esperado in (
+            ('  a cargo  ', self.personal),
+            ('COLORISTA', otro),
+        ):
+            with self.subTest(busqueda=busqueda):
+                respuesta = self.client.get(url, {'q': busqueda})
+                self.assertEqual(list(respuesta.context['profesionales']), [esperado])
+                self.assertContains(respuesta, 'Limpiar')
+
+        respuesta = self.client.get(url, {'q': 'sin coincidencias'})
+        self.assertContains(respuesta, 'No hay profesionales que coincidan con la búsqueda.')
+
+        respuesta = self.client.get(url, {'cargo': especialidad.pk, 'q': 'vega'})
+        self.assertEqual(list(respuesta.context['profesionales']), [otro])
+        self.assertContains(respuesta, f'<option value="{especialidad.pk}" selected>Colorista</option>', html=True)
+
+        respuesta = self.client.get(url, {'cargo': especialidad.pk, 'q': 'a cargo'})
+        self.assertEqual(list(respuesta.context['profesionales']), [])
+
+        respuesta = self.client.get(url, {'cargo': 'no-valido'})
+        self.assertTrue(respuesta.context['filtros'].has_error('cargo'))
+        self.assertEqual(list(respuesta.context['profesionales']), [])
 
     def test_eliminar_profesional_pide_confirmacion(self):
         response = self.client.get(
@@ -546,15 +604,58 @@ class ServicioAdminTests(TestCase):
 
         self.assertContains(response, '$18000 CLP')
 
+    def test_buscar_servicios_por_nombre_categoria_o_profesional(self):
+        categoria = CategoriaServicio.objects.create(nombre='Pestañas & cejas')
+        servicio = Servicio.objects.create(nombre_s='Lifting', descripcion='Tratamiento', categoria=categoria)
+        Servicio.objects.create(nombre_s='Manicure', descripcion='Otro tratamiento')
+        otro = Personal.objects.create(
+            nombre='Especialista invitada', id_rol=self.personal.id_rol, años_experiencia=2,
+        )
+        ServicioPersonal.objects.bulk_create([
+            ServicioPersonal(
+                id_personal=profesional, id_servicio=servicio, duracion_aproximada=45, precio=precio,
+            )
+            for profesional, precio in ((self.personal, 22000), (otro, 18000))
+        ])
+        url = reverse('servicios_admin')
+
+        for busqueda in ('lifting', 'Pestañas & cejas', 'profesional a cargo'):
+            with self.subTest(busqueda=busqueda):
+                respuesta = self.client.get(url, {'q': busqueda})
+                resultados = list(respuesta.context['servicios'])
+                self.assertEqual(resultados, [servicio])
+                self.assertEqual((resultados[0].precio_minimo, resultados[0].precio_maximo), (18000, 22000))
+                self.assertContains(respuesta, 'Especialista invitada')
+
+        respuesta = self.client.get(url, {'q': 'sin coincidencias'})
+        self.assertContains(respuesta, 'No hay servicios que coincidan con la búsqueda.')
+
+        filtros = {'categoria': categoria.pk, 'profesional': self.personal.pk}
+        respuesta = self.client.get(url, {**filtros, 'q': 'lifting'})
+        resultado, = respuesta.context['servicios']
+        self.assertEqual(resultado, servicio)
+        self.assertEqual((resultado.precio_minimo, resultado.precio_maximo), (18000, 22000))
+        self.assertContains(respuesta, f'<option value="{categoria.pk}" selected>Pestañas &amp; cejas</option>', html=True)
+        self.assertContains(respuesta, f'<option value="{self.personal.pk}" selected>Profesional a cargo</option>', html=True)
+
+        respuesta = self.client.get(url, {**filtros, 'q': 'manicure'})
+        self.assertEqual(list(respuesta.context['servicios']), [])
+
+        respuesta = self.client.get(url, {'profesional': 'no-valido'})
+        self.assertTrue(respuesta.context['filtros'].has_error('profesional'))
+        self.assertEqual(list(respuesta.context['servicios']), [])
+
     def test_eliminar_servicio_muestra_confirmacion_en_get(self):
         servicio = Servicio.objects.create(
             nombre_s='Manicure',
             descripcion='Cuidado de uñas',
         )
 
-        response = self.client.get(
-            reverse('servicio_eliminar', args=[servicio.pk]),
-        )
+        url = reverse('servicio_eliminar', args=[servicio.pk])
+        listado = self.client.get(reverse('servicios_admin'))
+        self.assertContains(listado, f'<a class="btn-outline" href="{url}">Eliminar</a>', html=True)
+
+        response = self.client.get(url)
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, '¿Deseas eliminar este servicio?')
@@ -2063,7 +2164,7 @@ class AdminLoginRedirectTests(TestCase):
             f'href="{reverse("acceso")}"',
         )
 
-    def test_portada_publica_muestra_catalogo_testimonios_demostrativos_y_sin_menu(self):
+    def test_portada_publica_muestra_catalogo_experiencia_y_sin_menu(self):
         categoria = CategoriaServicio.objects.create(nombre='Uñas')
         Servicio.objects.create(
             nombre_s='Manicure',
@@ -2074,11 +2175,13 @@ class AdminLoginRedirectTests(TestCase):
         response = self.client.get(reverse('home'))
         header = response.content.partition(b'</header>')[0].decode('utf-8')
 
-        self.assertContains(response, 'Un momento para ti, una belleza que se siente.')
+        self.assertContains(response, 'Tu momento de cuidado')
+        self.assertContains(response, 'hecho con calma')
         self.assertContains(response, 'Manicure')
         self.assertContains(response, 'Cuidado y esmaltado de uñas.')
         self.assertContains(response, 'Uñas')
-        self.assertContains(response, 'Testimonios de ejemplo')
+        self.assertContains(response, 'La experiencia RG')
+        self.assertContains(response, 'Todo pensado para que te relajes')
         self.assertIn(b'class="landing-topbar"', response.content)
         self.assertLess(
             response.content.index(b'class="landing-topbar"'),
@@ -2306,6 +2409,27 @@ class ClienteAccountTests(TestCase):
 
         self.assertContains(response, 'Nombre o contraseña incorrectos.')
 
+    def test_login_cliente_bloquea_intentos_sin_usuario_vinculado(self):
+        ficha = Cliente.objects.create(
+            nombre_c='Ficha sin acceso',
+            telefono='+56900001428',
+            correo='ficha-sin-acceso@example.invalid',
+        )
+        url = reverse('login_cliente')
+        for nombre in (ficha.nombre_c, 'Nombre sin ficha'):
+            with self.subTest(nombre=nombre):
+                for _ in range(4):
+                    respuesta = self.client.post(url, {'nombre': nombre, 'password': 'incorrecta'})
+                    self.assertContains(respuesta, 'Nombre o contraseña incorrectos.')
+
+                respuesta = self.client.post(url, {
+                    'nombre': nombre.upper(), 'password': ficha.telefono,
+                })
+                self.assertEqual(respuesta.status_code, 429)
+                self.assertNotIn('_auth_user_id', self.client.session)
+        ficha.refresh_from_db()
+        self.assertIsNone(ficha.usuario_id)
+
     def test_login_retorna_al_enlace_privado_y_descarta_destinos_externos(self):
         self.reservar()
         self.client.logout()
@@ -2344,6 +2468,10 @@ class ClienteAccountTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Hola, Cliente de prueba')
         self.assertContains(response, 'Próximas citas')
+        self.assertContains(response, 'aria-label="Navegación principal"')
+        self.assertContains(response, f'href="{reverse("ver_citas_cliente")}"')
+        self.assertContains(response, f'href="{reverse("mi_cuenta")}"')
+        self.assertContains(response, f'action="{reverse("logout")}"')
 
     def test_landing_cliente_redirige_a_login_si_no_hay_sesion(self):
         response = self.client.get(reverse('landing_cliente'))

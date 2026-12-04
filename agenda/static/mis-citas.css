@@ -1,74 +1,202 @@
-.citas-cliente-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    align-items: start;
-    gap: 22px;
+.citas-cliente {
+    --citas-padding: clamp(16px, 2.4vw, 24px);
+    max-width: 1040px;
 }
 
-.citas-cliente-grid h2 {
-    margin: 0 0 12px;
-    font-size: 1.35rem;
-    font-weight: 500;
+.citas-filtros,
+.mis-cita {
+    padding: 0;
+    border-radius: 16px;
+    overflow: hidden;
 }
 
-.citas-table-wrap {
-    max-width: 100%;
-    overflow-x: auto;
-    background: #fffafc;
-    border: 1px solid var(--line);
-    border-radius: 12px;
+.citas-filtros {
+    margin-bottom: 20px;
 }
 
-.citas-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.88rem;
-}
-
-.citas-table th,
-.citas-table td {
-    padding: 12px 14px;
-    text-align: left;
+.citas-filtros-cabecera,
+.mis-cita-cabecera {
+    padding: 14px var(--citas-padding);
     border-bottom: 1px solid var(--line);
+    background: var(--soft);
 }
 
-.citas-table th {
+.citas-filtros-cabecera h2,
+.mis-cita-cabecera h2 {
+    margin: 0;
+    color: var(--dark);
+    overflow-wrap: anywhere;
+}
+
+.citas-filtros .filters-grid {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+    gap: 14px;
+    padding: 16px var(--citas-padding);
+}
+
+.citas-filtros .filter-field label,
+.mis-cita-datos dt {
     color: var(--muted);
-    background: #f8f1f4;
-    font: 600 0.78rem "Segoe UI", sans-serif;
-    white-space: nowrap;
+    font: 600 0.82rem/1.4 "Segoe UI", sans-serif;
 }
 
-.citas-table tr:last-child td {
-    border-bottom: 0;
+.citas-filtros .filter-field :is(input, select) {
+    min-height: var(--button-height);
+    background-color: #fff;
 }
 
-.cita-empty-state {
-    min-height: 88px;
-    display: flex;
-    align-items: center;
-    color: var(--muted);
+.citas-filtros .filter-actions {
+    grid-column: auto;
+    justify-content: flex-end;
+}
+
+.citas-filtros .btn-outline,
+.reserva-list-actions .btn-outline {
+    text-decoration: none;
+}
+
+.citas-filtros .btn-outline:not(:hover) {
+    border-color: var(--line);
+    background: var(--soft);
+}
+
+.mis-citas-lista {
+    display: grid;
+    gap: 14px;
+}
+
+.mis-cita-cabecera {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 12px;
+    font: 0.87rem/1.4 "Segoe UI", sans-serif;
+}
+
+.mis-cita-cabecera h2 {
+    margin-bottom: 4px;
+    font-family: Georgia, "Times New Roman", serif;
+}
+
+.mis-cita-cabecera p,
+.mis-cita-datos dd {
+    overflow-wrap: anywhere;
+}
+
+.mis-cita-pago {
+    display: grid;
+    justify-items: end;
+    gap: 4px;
+    color: var(--dark);
+}
+
+.mis-cita-estado {
+    padding: 5px 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: #fffafc;
+    font: 700 0.76rem/1.35 "Segoe UI", sans-serif;
+}
+
+.mis-cita-estado.estado-confirmada {
+    background: var(--button-soft);
+}
+
+.mis-cita-estado.estado-cancelada {
+    color: var(--danger);
+    background: #f6dfe6;
+}
+
+.mis-cita-saldo {
+    font-size: 0.8rem;
+    text-align: right;
+}
+
+.mis-cita-datos {
+    display: grid;
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 0.8fr) minmax(0, 1.4fr);
+    gap: 12px 16px;
+    margin: 0;
+    padding: 16px var(--citas-padding);
+    font: 0.88rem/1.45 "Segoe UI", sans-serif;
+}
+
+.mis-cita-datos dd {
+    margin: 4px 0 0;
 }
 
 .reserva-list-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    align-items: center;
+    gap: var(--action-gap);
+    padding: 12px var(--citas-padding);
+    border-top: 1px solid var(--line);
 }
 
-.citas-scroll-help {
-    display: none;
+.reserva-list-actions .mis-cita-detalle {
+    margin-inline-end: auto;
 }
 
-@media (max-width: 991px) {
-    .citas-scroll-help {
-        display: block;
-        margin: 0 0 8px;
-        color: var(--muted);
-        font-size: 0.88rem;
+.reserva-list-actions .primary-btn {
+    width: auto;
+}
+
+.cita-empty-state {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--action-gap);
+}
+
+.cita-empty-state h2 {
+    margin: 0;
+}
+
+@media (max-width: 840px) {
+    .citas-filtros .filters-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .citas-table td:last-child {
-        min-width: 128px;
+    .citas-filtros .filter-actions {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (max-width: 540px) {
+    .citas-filtros .filters-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .citas-filtros .filter-actions > * {
+        flex: 1 1 0;
+    }
+
+    .mis-cita-datos {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .mis-cita-datos > :last-child {
+        grid-column: 1 / -1;
+    }
+
+    .reserva-list-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-auto-rows: 1fr;
+        align-items: stretch;
+    }
+
+    .reserva-list-actions > a {
+        padding-inline: 8px;
+    }
+
+    .reserva-list-actions .mis-cita-detalle {
+        margin: 0;
+    }
+
+    .reserva-list-actions .primary-btn {
+        width: 100%;
     }
 }
