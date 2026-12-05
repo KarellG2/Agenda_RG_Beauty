@@ -3,7 +3,7 @@
 
 {% block title %}Agenda centralizada | RG Beauty{% endblock %}
 
-{% block page_styles %}<link rel="stylesheet" href="{% static 'agenda-admin.css' %}">{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{% static 'agenda-admin.css' %}?v=2">{% endblock %}
 
 {% block topbar %}
 {% include "admin_navbar.html" with active_page="agenda" %}
@@ -43,10 +43,12 @@
             {% for dia in disponibilidad %}
                 <div class="availability-day">
                     {% if vista == 'semanal' %}<h4>{{ dia.fecha|date:'l, d \d\e F'|capfirst }}</h4>{% endif %}
-                    {% if dia.horarios %}
+                    {% if dia.dia_bloqueado %}
+                        <div class="availability-slots"><span class="availability-blocked">Día bloqueado</span></div>
+                    {% elif dia.horarios %}
                         <div class="availability-slots">
                             {% for horario in dia.horarios %}
-                                <span{% if horario.ocupado %} class="availability-occupied"{% elif horario.ocupado_parcial %} class="availability-partial"{% endif %}>{{ horario.hora|time:'H:i' }}{% if horario.ocupado %} · Ocupado{% elif horario.ocupado_parcial %} · Ocupado para algunos{% endif %}</span>
+                                <span{% if horario.bloqueado %} class="availability-blocked"{% elif horario.ocupado %} class="availability-occupied"{% elif horario.ocupado_parcial %} class="availability-partial"{% endif %}>{{ horario.hora|time:'H:i' }}{% if horario.bloqueado %} · Bloqueado{% elif horario.ocupado %} · Ocupado{% elif horario.ocupado_parcial %} · Ocupado para algunos{% endif %}</span>
                             {% endfor %}
                         </div>
                     {% else %}

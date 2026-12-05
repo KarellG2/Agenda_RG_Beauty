@@ -1,5 +1,5 @@
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from django import forms
 from django.contrib.auth import get_user_model
@@ -31,6 +31,60 @@ class ConfiguracionAbonoForm(forms.Form):
         if '.' in str(self['porcentaje'].data):
             raise ValidationError(self.fields['porcentaje'].error_messages['invalid'], code='invalid')
         return self.cleaned_data['porcentaje']
+
+
+class ProgramacionRespaldoForm(forms.ModelForm):
+    class Meta:
+        model = ProgramacionRespaldo
+        fields = ['activa', 'cada_horas']
+        labels = {'activa': 'Hacer respaldos automáticamente', 'cada_horas': 'Intervalo en horas'}
+        widgets = {'cada_horas': forms.NumberInput(attrs={'class': 'admin-field'})}
+
+
+class BloqueoAgendaForm(forms.Form):
+    fecha = forms.DateField(widget=forms.DateInput(format='%Y-%m-%d', attrs={'type': 'date', 'class': 'admin-field'}))
+    tipo = forms.ChoiceField(
+        label='Qué quieres bloquear',
+        choices=[('dia', 'Todo el día'), ('horas', 'Solo algunas horas')],
+        initial='dia',
+        widget=forms.Select(attrs={'class': 'admin-field'}),
+    )
+    desde = forms.TimeField(
+        label='Hora de inicio', required=False,
+        widget=forms.TimeInput(format='%H:%M', attrs={'type': 'time', 'class': 'admin-field'}),
+    )
+    hasta = forms.TimeField(
+        label='Hora de término', required=False,
+        widget=forms.TimeInput(format='%H:%M', attrs={'type': 'time', 'class': 'admin-field'}),
+    )
+    motivo = forms.CharField(
+        label='Motivo (opcional)', max_length=120, required=False,
+        widget=forms.TextInput(attrs={'class': 'admin-field', 'placeholder': 'Ej. Feriado o mantención'}),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['fecha'].widget.attrs['min'] = timezone.localdate().isoformat()
+
+    def clean_fecha(self):
+        fecha = self.cleaned_data['fecha']
+        if fecha < timezone.localdate():
+            raise ValidationError('Selecciona la fecha de hoy o una posterior.')
+        return fecha
+
+    def clean(self):
+        datos = super().clean()
+        if datos.get('tipo') == 'dia':
+            datos.update(desde=None, hasta=None)
+        elif datos.get('tipo') == 'horas':
+            desde, hasta = datos.get('desde'), datos.get('hasta')
+            if desde is None and 'desde' not in self.errors:
+                self.add_error('desde', 'Ingresa la hora de inicio.')
+            if hasta is None and 'hasta' not in self.errors:
+                self.add_error('hasta', 'Ingresa la hora de término.')
+            if desde is not None and hasta is not None and desde >= hasta:
+                self.add_error('hasta', 'La hora de término debe ser posterior a la de inicio.')
+        return datos
 
 
 class FiltrosProfesionalesForm(forms.Form):
@@ -98,6 +152,15 @@ HORARIOS_DISPONIBLES = [
     ('15:00', '15:00 - 16:00'),
     ('16:00', '16:00 - 17:00'),
 ]
+
+
+def intervalo_bloqueado(hora, duracion, bloqueos):
+    inicio = datetime.combine(date.min, hora)
+    fin = inicio + duracion
+    return any(
+        desde is None or (inicio < datetime.combine(date.min, hasta) and datetime.combine(date.min, desde) < fin)
+        for desde, hasta in bloqueos
+    )
 
 
 def reserva_se_superpone(servicio, fecha, hora, excluir_reserva=None, reservas_existentes=None):
@@ -638,10 +701,14 @@ class ReagendarReservaForm(forms.ModelForm):
         return datos
 
 
-def horarios_para_servicio(servicio, fecha, excluir_reserva=None):
+def horarios_para_servicio(servicio, fecha, excluir_reserva=None, *, incluir_horas_pasadas=False):
     ahora = timezone.localtime()
     if fecha < ahora.date():
         return []
+    bloqueos = list(BloqueoAgenda.objects.filter(dia_id=fecha).values_list('desde', 'hasta'))
+    if any(desde is None for desde, _ in bloqueos):
+        return []
+    duracion = timedelta(minutes=servicio.duracion_aproximada)
     ocupadas = (
         Reserva.objects.filter(id_personal_id=servicio.id_personal_id, fecha=fecha)
         .exclude(estado='cancelado').select_related('id_personal_servicio')
@@ -652,8 +719,10 @@ def horarios_para_servicio(servicio, fecha, excluir_reserva=None):
     horarios = []
     for valor, etiqueta in HORARIOS_DISPONIBLES:
         hora = datetime.strptime(valor, '%H:%M').time()
-        if (fecha, hora) > (ahora.date(), ahora.time()) and not reserva_se_superpone(
-            servicio, fecha, hora, reservas_existentes=ocupadas,
+        if (
+            (incluir_horas_pasadas or (fecha, hora) > (ahora.date(), ahora.time()))
+            and not intervalo_bloqueado(hora, duracion, bloqueos)
+            and not reserva_se_superpone(servicio, fecha, hora, reservas_existentes=ocupadas)
         ):
             horarios.append((valor, etiqueta))
     return horarios

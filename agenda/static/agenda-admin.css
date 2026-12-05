@@ -1,3 +1,10 @@
+.availability-slots .availability-blocked {
+    color: #5b3151;
+    background: #ece2ec;
+    border-color: #d9bfd4;
+    font-weight: 600;
+}
+
 .agenda-filter-card {
     --filter-padding: clamp(16px, 2.3vw, 26px);
     overflow: hidden;

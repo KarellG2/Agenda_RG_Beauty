@@ -12,6 +12,7 @@ venv/
 /backups/
 *.dump
 *.backup
+rg-beauty-respaldo-*.json.gz
 
 # variables de entorno
 .env

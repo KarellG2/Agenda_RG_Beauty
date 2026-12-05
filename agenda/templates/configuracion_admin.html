@@ -1,0 +1,176 @@
+{% extends "base_template.html" %}
+{% load static %}
+
+{% block title %}Configuración | RG Beauty{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{% static 'configuracion-admin.css' %}?v=4">{% endblock %}
+{% block topbar %}{% include "admin_navbar.html" with active_page="configuracion" %}{% endblock %}
+
+{% block content %}
+<div class="admin-section-page configuracion-page">
+    <header class="agenda-header">
+        <h1>Configuración</h1>
+    </header>
+
+    <div class="configuracion-grid">
+        <div class="configuracion-columna">
+            <section class="admin-card configuracion-card" aria-labelledby="titulo-bloquear">
+                <h2 id="titulo-bloquear">Bloquear agenda</h2>
+                <p>El bloqueo aplica a todos los profesionales. Las citas que ya existen se mantienen.</p>
+                <form class="configuracion-form" method="post" action="{% url 'configuracion_admin' %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="accion" value="bloquear">
+                    {{ form_bloqueo.non_field_errors }}
+                    <div class="configuracion-campos">
+                        {% include "includes/campo_reserva.html" with campo=form_bloqueo.fecha %}
+                        {% include "includes/campo_reserva.html" with campo=form_bloqueo.tipo %}
+                    </div>
+                    <div class="configuracion-campos" id="configuracion-horas">
+                        {% include "includes/campo_reserva.html" with campo=form_bloqueo.desde %}
+                        {% include "includes/campo_reserva.html" with campo=form_bloqueo.hasta %}
+                    </div>
+                    {% include "includes/campo_reserva.html" with campo=form_bloqueo.motivo %}
+                    <button class="primary-btn" type="submit">Guardar bloqueo</button>
+                </form>
+            </section>
+
+            <section class="admin-card configuracion-card" aria-labelledby="titulo-bloqueos">
+                <h2 id="titulo-bloqueos">Bloqueos programados</h2>
+                {% if bloqueos %}
+                    <ul class="configuracion-bloqueos">
+                        {% for bloqueo in bloqueos %}
+                            <li>
+                                <div>
+                                    <strong>{{ bloqueo.dia_id|date:'l, j \d\e F \d\e Y'|capfirst }}</strong>
+                                    <span>{% if bloqueo.desde is not None %}{{ bloqueo.desde|time:'H:i' }} a {{ bloqueo.hasta|time:'H:i' }}{% else %}Todo el día{% endif %}</span>
+                                    {% if bloqueo.motivo %}<span>{{ bloqueo.motivo }}</span>{% endif %}
+                                </div>
+                                <form method="post" action="{% url 'quitar_bloqueo_agenda' bloqueo.pk %}">
+                                    {% csrf_token %}
+                                    <button class="btn-outline" type="submit" aria-label="Quitar bloqueo del {{ bloqueo }}">Quitar bloqueo</button>
+                                </form>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                    {% include "includes/paginacion_tabla.html" with pagina=bloqueos etiqueta="Páginas de bloqueos" %}
+                {% else %}
+                    <p class="configuracion-vacio">No hay bloqueos programados.</p>
+                {% endif %}
+            </section>
+        </div>
+
+        <div class="configuracion-columna">
+            <section class="admin-card configuracion-card" aria-labelledby="titulo-abono">
+                <h2 id="titulo-abono">Abono de reserva</h2>
+                <p>El porcentaje se aplica a los abonos nuevos. Los pagos registrados conservan sus condiciones.</p>
+                <form class="configuracion-form" method="post" action="{% url 'configuracion_admin' %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="accion" value="abono">
+                    {% include "includes/campo_reserva.html" with campo=form_abono.porcentaje %}
+                    <button class="btn-outline" type="submit">Guardar porcentaje</button>
+                </form>
+            </section>
+
+            {% if puede_descargar_respaldo %}
+                <section class="admin-card configuracion-card configuracion-respaldo" aria-labelledby="titulo-respaldo">
+                    <h2 id="titulo-respaldo">Respaldo de datos</h2>
+                    <div class="configuracion-respaldo-acciones">
+                        <form method="post" action="{% url 'descargar_respaldo' %}" id="respaldo-manual">
+                            {% csrf_token %}
+                            <button class="btn-outline" type="submit">Descargar respaldo</button>
+                        </form>
+                        <button class="primary-btn" type="button" id="respaldo-programar" aria-expanded="false" aria-controls="respaldo-navegador" hidden>Programar</button>
+                    </div>
+
+                    <div class="configuracion-respaldos" id="respaldo-navegador" hidden>
+                        <p id="respaldo-navegador-ayuda">Puedes seguir usando RG Beauty en esta pestaña. Mantén tu sesión iniciada.</p>
+                        <form class="configuracion-form" id="respaldo-temporizador">
+                            <div class="campo-formulario">
+                                <label for="respaldo-intervalo">Descargar cada</label>
+                                <div class="respaldo-intervalo">
+                                    <input id="respaldo-intervalo" class="admin-field" type="number" min="1" max="1440" step="1" value="10" required aria-describedby="respaldo-navegador-ayuda">
+                                    <select id="respaldo-unidad" class="admin-field" aria-label="Unidad del intervalo">
+                                        <option value="1">Minutos</option>
+                                        <option value="60">Horas</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <button type="submit" class="primary-btn" id="respaldo-iniciar">Iniciar descargas</button>
+                        </form>
+                    </div>
+
+                    <div class="configuracion-respaldo-estado respaldo-navegador-estado" id="respaldo-seguimiento" hidden>
+                        <div>
+                            <span role="status" id="respaldo-estado"></span>
+                            <span id="respaldo-cuenta-regresiva" hidden>Próxima descarga en <time id="respaldo-tiempo">00:00</time>.</span>
+                        </div>
+                        <button type="button" class="btn-outline" id="respaldo-detener" hidden>Detener</button>
+                    </div>
+
+                    <details class="configuracion-respaldos"{% if form_respaldo.errors or request.GET.respaldo_pagina %} open{% endif %}>
+                        <summary>Programación en el servidor</summary>
+                        <div class="configuracion-respaldos-servidor">
+                            <h3>Programación automática</h3>
+                            <p class="configuracion-respaldo-estado">
+                                {% if not almacenamiento_respaldo %}
+                                    Falta conectar el almacenamiento privado de respaldos.
+                                {% elif programa_respaldo.activa %}
+                                    Activa · Cada {{ programa_respaldo.cada_horas }} h
+                                    {% if not programador_conectado %}
+                                        <br>Esperando al programador del servidor.
+                                    {% elif programa_respaldo.fallo_reciente %}
+                                        <br>Falló el último respaldo. Se volverá a intentar.
+                                    {% elif programa_respaldo.proximo <= ahora_respaldo %}
+                                        <br>Siguiente copia pendiente de ejecución.
+                                    {% else %}
+                                        <br>Próxima copia {{ programa_respaldo.proximo|date:'d/m/Y H:i' }} aprox.
+                                    {% endif %}
+                                {% else %}
+                                    Pausada
+                                {% endif %}
+                            </p>
+                            {% if almacenamiento_respaldo or programa_respaldo.activa or form_respaldo.errors %}
+                                <form class="configuracion-form" method="post" action="{% url 'programar_respaldo' %}">
+                                    {% csrf_token %}
+                                    {{ form_respaldo.non_field_errors }}
+                                    <div class="configuracion-interruptor">
+                                        {{ form_respaldo.activa }} {{ form_respaldo.activa.label_tag }}
+                                        {{ form_respaldo.activa.errors }}
+                                    </div>
+                                    {% include "includes/campo_reserva.html" with campo=form_respaldo.cada_horas %}
+                                    <button class="primary-btn" type="submit">Guardar programación</button>
+                                </form>
+                            {% endif %}
+                        </div>
+
+                        <div class="configuracion-respaldos">
+                            <h3>Copias automáticas</h3>
+                            {% if respaldos %}
+                                <ul class="configuracion-bloqueos">
+                                    {% for respaldo in respaldos %}
+                                        <li>
+                                            <strong>{{ respaldo.fecha|date:'d/m/Y H:i' }}</strong>
+                                            <a class="btn-outline" href="{% url 'descargar_respaldo_programado' respaldo.pk %}" aria-label="Descargar copia del {{ respaldo.fecha|date:'d/m/Y H:i' }}">Descargar copia</a>
+                                        </li>
+                                    {% endfor %}
+                                </ul>
+                                {% if respaldos.has_other_pages %}
+                                    <nav class="admin-table-pagination" aria-label="Páginas de copias automáticas">
+                                        <span>Página {{ respaldos.number }} de {{ respaldos.paginator.num_pages }}</span>
+                                        <div class="admin-table-page-actions">
+                                            {% if respaldos.has_previous %}<a class="btn-outline" href="{% querystring respaldo_pagina=respaldos.previous_page_number %}">Anterior</a>{% endif %}
+                                            {% if respaldos.has_next %}<a class="btn-outline" href="{% querystring respaldo_pagina=respaldos.next_page_number %}">Siguiente</a>{% endif %}
+                                        </div>
+                                    </nav>
+                                {% endif %}
+                            {% else %}
+                                <p class="configuracion-vacio">Todavía no hay copias automáticas.</p>
+                            {% endif %}
+                        </div>
+                    </details>
+                </section>
+            {% endif %}
+        </div>
+    </div>
+</div>
+<script src="{% static 'configuracion-admin.js' %}" defer></script>
+{% endblock %}

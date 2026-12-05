@@ -1,9 +1,11 @@
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
+from tempfile import TemporaryFile
 from uuid import uuid4
 
-from django.http import HttpResponse, HttpResponseNotAllowed, JsonResponse
+from django.conf import settings
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseNotAllowed, JsonResponse
 from django.shortcuts import get_object_or_404, render, redirect
 from .forms import *
 from django.contrib import messages
@@ -16,14 +18,16 @@ from django.contrib.auth import (
 )
 from django.contrib.auth.decorators import user_passes_test
 from django.contrib.auth.signals import user_login_failed
+from django.core.management import CommandError
 from django.db.models import Case, Count, Exists, F, Max, Min, OuterRef, Q, Value, When
 from django.db.models.functions import ExtractWeekDay
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from .models import *
 from . import mercado_pago
+from .respaldos import almacenamiento_respaldos, escribir_respaldo, puede_descargar_respaldo
 from .utility import registrar_accion
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
@@ -335,6 +339,21 @@ def mercado_pago_webhook(request):
     return HttpResponse(status=200)
 
 
+def _validar_horario_al_guardar(form, servicio, fecha, hora, reserva=None, comprobar_bloqueo=True):
+    if comprobar_bloqueo:
+        DiaAgenda.bloquear(fecha)
+        bloqueos = BloqueoAgenda.objects.filter(dia_id=fecha).values_list('desde', 'hasta')
+        if intervalo_bloqueado(hora, timedelta(minutes=servicio.duracion_aproximada), bloqueos):
+            form.add_error('hora', 'La agenda está bloqueada para ese horario. Selecciona otro.')
+            return False
+
+    Personal.objects.select_for_update().get(pk=servicio.id_personal_id)
+    if reserva_se_superpone(servicio, fecha, hora, excluir_reserva=reserva):
+        form.add_error('hora', 'Ese profesional ya tiene una cita en ese horario.')
+        return False
+    return True
+
+
 def _reagendar_reserva_cliente(request, reserva):
     if request.method == 'GET' and 'horarios' in request.GET:
         if not reserva.gestionable_por_cliente:
@@ -353,9 +372,10 @@ def _reagendar_reserva_cliente(request, reserva):
             if not reserva.gestionable_por_cliente:
                 messages.error(request, 'Esta cita ya no se puede reagendar.')
                 return redirect('ver_citas_cliente')
-            Personal.objects.select_for_update().get(pk=reserva.id_personal_id)
             form = ReagendarReservaForm(request.POST, instance=reserva)
-            if form.is_valid():
+            if form.is_valid() and _validar_horario_al_guardar(
+                form, reserva.id_personal_servicio, reserva.fecha, reserva.hora, reserva,
+            ):
                 reserva.save(update_fields=['fecha', 'hora'])
                 messages.success(request, 'Tu cita ha sido reagendada.')
                 return redirect('ver_citas_cliente')
@@ -382,11 +402,31 @@ def reserva_editar(request, pk):
     es_admin = request.user.is_staff
     form_class = ReservaAdminForm if es_admin else ReservaForm
     personal_autorizado = None if es_admin else reserva.id_personal_id
+    if request.method == 'GET' and 'horarios' in request.GET:
+        servicio_id = request.GET.get('servicio', '')
+        try:
+            fecha = date.fromisoformat(request.GET['horarios'])
+        except ValueError:
+            return JsonResponse({'horarios': []}, status=400)
+        if not (0 < len(servicio_id) <= 10 and servicio_id.isascii() and servicio_id.isdecimal()):
+            return JsonResponse({'horarios': []}, status=400)
+        asignaciones = ServicioPersonal.objects.all()
+        if personal_autorizado is not None:
+            asignaciones = asignaciones.filter(id_personal_id=personal_autorizado)
+        servicio = get_object_or_404(asignaciones, pk=servicio_id)
+        disponibles = dict(horarios_para_servicio(servicio, fecha, reserva, incluir_horas_pasadas=True))
+        if fecha == reserva.fecha and servicio.pk == reserva.id_personal_servicio_id:
+            hora_actual = reserva.hora.strftime('%H:%M')
+            disponibles.setdefault(hora_actual, f'{hora_actual} · Horario actual')
+        return JsonResponse({'horarios': sorted(disponibles.items())})
+
     if request.method == 'POST':
         with transaction.atomic():
             reserva = get_object_or_404(Reserva.objects.select_for_update(), pk=pk)
             if not es_admin and reserva.id_personal_id != personal_autorizado:
                 return render(request, 'acceso_denegado.html', status=403)
+            horario_anterior = (reserva.fecha, reserva.hora, reserva.id_personal_servicio_id)
+            activar_reserva = reserva.estado == 'cancelado'
             form = form_class(
                 request.POST, instance=reserva, cliente=reserva.id_cliente,
                 personal_id=personal_autorizado,
@@ -394,11 +434,11 @@ def reserva_editar(request, pk):
             if form.is_valid():
                 reserva = form.save(commit=False)
                 reserva.id_personal = reserva.id_personal_servicio.id_personal
-                Personal.objects.select_for_update().get(pk=reserva.id_personal_id)
-                if reserva.estado != 'cancelado' and reserva_se_superpone(
-                    reserva.id_personal_servicio, reserva.fecha, reserva.hora, excluir_reserva=reserva,
+                horario_nuevo = (reserva.fecha, reserva.hora, reserva.id_personal_servicio_id)
+                if reserva.estado != 'cancelado' and not _validar_horario_al_guardar(
+                    form, reserva.id_personal_servicio, reserva.fecha, reserva.hora, reserva,
+                    comprobar_bloqueo=activar_reserva or horario_nuevo != horario_anterior,
                 ):
-                    form.add_error('hora', 'Ese profesional ya tiene una cita en ese horario.')
                     return render(request, 'reserva_admin_form.html', {
                         'form': form, 'reserva': reserva, 'es_admin': es_admin,
                     })
@@ -503,13 +543,11 @@ def agendar_cita(request):
             nuevo_usuario = None
             with transaction.atomic():
                 servicio = form.cleaned_data['id_personal_servicio']
-                Personal.objects.select_for_update().get(pk=servicio.id_personal_id)
-                if reserva_se_superpone(
-                    servicio,
+                if not _validar_horario_al_guardar(
+                    form, servicio,
                     form.cleaned_data['fecha'],
                     datetime.strptime(form.cleaned_data['hora'], '%H:%M').time(),
                 ):
-                    form.add_error('hora', 'Ese profesional ya tiene una cita en ese horario.')
                     return render(request, 'agendar_cita_cliente.html', {'form': form})
                 if cliente is None:
                     correo = form.cleaned_data['correo_cliente'].strip().lower()
@@ -590,24 +628,10 @@ PAGOS_RESERVA = {
 @requiere_rol(es_personal)
 @require_http_methods(['GET', 'POST'])
 def vista_administracion(request):
-    form_abono = None
     if request.method == 'POST':
         if not es_admin(request.user):
             return render(request, 'acceso_denegado.html', status=403)
-        form_abono = ConfiguracionAbonoForm(request.POST)
-        if form_abono.is_valid():
-            porcentaje = form_abono.cleaned_data['porcentaje']
-            with transaction.atomic():
-                configuracion, _ = ConfiguracionAbono.objects.select_for_update().get_or_create(pk=1)
-                anterior = configuracion.porcentaje
-                if anterior != porcentaje:
-                    configuracion.porcentaje = porcentaje
-                    configuracion.save(update_fields=['porcentaje'])
-                    registrar_accion(request.user, f'Se cambió el abono del {anterior} % al {porcentaje} %.')
-            messages.success(request, 'Porcentaje de abono guardado.')
-            return redirect('vista_administracion')
-    elif es_admin(request.user):
-        form_abono = ConfiguracionAbonoForm(initial={'porcentaje': ConfiguracionAbono.porcentaje_actual()})
+        return _actualizar_abono(request, 'vista_administracion')
 
     hoy = timezone.localdate()
     reservas = Reserva.objects.all()
@@ -726,7 +750,6 @@ def vista_administracion(request):
     ]
 
     return render(request, 'vista_administracion.html', {
-        'form_abono': form_abono,
         **resumen,
         'resumen_pagos': resumen_pagos,
         'estados_grafico': estados_grafico,
@@ -754,6 +777,172 @@ def vista_administracion(request):
         'graficos_demanda': graficos_demanda,
     })
 
+
+def _mostrar_configuracion(request, form_bloqueo=None, form_abono=None, form_respaldo=None):
+    bloqueos = BloqueoAgenda.objects.filter(dia_id__gte=timezone.localdate()).order_by('dia_id', 'desde', 'pk')
+    acceso_respaldo = puede_descargar_respaldo(request.user)
+    contexto_respaldo = {}
+    if acceso_respaldo:
+        ahora = timezone.now()
+        programa = ProgramacionRespaldo.objects.filter(pk=1).first() or ProgramacionRespaldo()
+        contexto_respaldo = {
+            'form_respaldo': form_respaldo if form_respaldo is not None else ProgramacionRespaldoForm(instance=programa),
+            'programa_respaldo': programa,
+            'ahora_respaldo': ahora,
+            'almacenamiento_respaldo': bool(settings.RESPALDOS_ALMACENAMIENTO),
+            'programador_conectado': bool(
+                programa.ultima_revision and programa.ultima_revision >= ahora - timedelta(minutes=35),
+            ),
+            'respaldos': Paginator(RespaldoProgramado.objects.order_by('-fecha', '-pk'), 5).get_page(
+                request.GET.get('respaldo_pagina'),
+            ),
+        }
+    return render(request, 'configuracion_admin.html', {
+        'form_bloqueo': form_bloqueo if form_bloqueo is not None else BloqueoAgendaForm(),
+        'form_abono': form_abono if form_abono is not None else ConfiguracionAbonoForm(
+            initial={'porcentaje': ConfiguracionAbono.porcentaje_actual()},
+        ),
+        'bloqueos': Paginator(bloqueos, 10).get_page(request.GET.get('page')),
+        'puede_descargar_respaldo': acceso_respaldo,
+        **contexto_respaldo,
+    })
+
+
+def _actualizar_abono(request, destino):
+    form = ConfiguracionAbonoForm(request.POST)
+    if not form.is_valid():
+        return _mostrar_configuracion(request, form_abono=form)
+
+    porcentaje = form.cleaned_data['porcentaje']
+    with transaction.atomic():
+        configuracion, _ = ConfiguracionAbono.objects.select_for_update().get_or_create(pk=1)
+        anterior = configuracion.porcentaje
+        if anterior != porcentaje:
+            configuracion.porcentaje = porcentaje
+            configuracion.save(update_fields=['porcentaje'])
+            registrar_accion(request.user, f'Se cambió el abono del {anterior} % al {porcentaje} %.')
+    messages.success(request, 'Porcentaje de abono guardado.')
+    return redirect(destino)
+
+
+@never_cache
+@requiere_rol(es_admin)
+@require_http_methods(['GET', 'POST'])
+def configuracion_admin(request):
+    if request.method == 'GET':
+        return _mostrar_configuracion(request)
+    if request.POST.get('accion') == 'abono':
+        return _actualizar_abono(request, 'configuracion_admin')
+
+    form = BloqueoAgendaForm(request.POST)
+    if not form.is_valid():
+        return _mostrar_configuracion(request, form_bloqueo=form)
+
+    datos = form.cleaned_data
+    with transaction.atomic():
+        DiaAgenda.bloquear(datos['fecha'], exclusivo=True)
+        bloqueo, creado = BloqueoAgenda.objects.get_or_create(
+            dia_id=datos['fecha'], desde=datos['desde'], hasta=datos['hasta'],
+            defaults={'motivo': datos['motivo']},
+        )
+        if creado:
+            registrar_accion(request.user, f'Se bloqueó la agenda para {bloqueo}.')
+    if creado:
+        messages.success(request, 'Bloqueo guardado.')
+    else:
+        messages.info(request, 'Ese bloqueo ya está guardado.')
+    return redirect('configuracion_admin')
+
+
+@never_cache
+@requiere_rol(puede_descargar_respaldo)
+@require_POST
+def programar_respaldo(request):
+    form = ProgramacionRespaldoForm(request.POST)
+    if not form.is_valid():
+        return _mostrar_configuracion(request, form_respaldo=form)
+
+    activa = form.cleaned_data['activa']
+    cada_horas = form.cleaned_data['cada_horas']
+    if activa and not settings.RESPALDOS_ALMACENAMIENTO:
+        form.add_error(None, 'Primero conecta el almacenamiento privado de respaldos.')
+        return _mostrar_configuracion(request, form_respaldo=form)
+
+    with transaction.atomic():
+        programa, _ = ProgramacionRespaldo.objects.select_for_update().get_or_create(pk=1)
+        if (programa.activa, programa.cada_horas) != (activa, cada_horas):
+            programa.activa = activa
+            programa.cada_horas = cada_horas
+            programa.proximo = timezone.now() if activa else None
+            programa.reintentar_desde = None
+            programa.fallo_reciente = False
+            programa.save(update_fields=['activa', 'cada_horas', 'proximo', 'reintentar_desde', 'fallo_reciente'])
+            if activa:
+                registrar_accion(request.user, f'Se programaron respaldos automáticos cada {cada_horas} horas.')
+            else:
+                registrar_accion(request.user, 'Se pausaron los respaldos automáticos.')
+    messages.success(request, 'Programación de respaldos guardada.')
+    return redirect('configuracion_admin')
+
+
+@never_cache
+@requiere_rol(puede_descargar_respaldo)
+@require_http_methods(['GET'])
+def descargar_respaldo_programado(request, pk):
+    respaldo = get_object_or_404(RespaldoProgramado, pk=pk)
+    if not settings.RESPALDOS_ALMACENAMIENTO:
+        return HttpResponse('El almacenamiento de respaldos no está disponible.', status=503)
+    archivo = None
+    try:
+        archivo = almacenamiento_respaldos().open(respaldo.archivo, 'rb')
+        return FileResponse(archivo, as_attachment=True, filename=respaldo.archivo, content_type='application/gzip')
+    except FileNotFoundError:
+        if archivo is not None:
+            archivo.close()
+        raise Http404('Esta copia ya no está disponible.') from None
+    except Exception:
+        if archivo is not None:
+            archivo.close()
+        return HttpResponse('No se pudo abrir el respaldo. Inténtalo nuevamente.', status=503)
+
+
+@never_cache
+@requiere_rol(es_admin)
+@require_POST
+def quitar_bloqueo_agenda(request, pk):
+    bloqueo = get_object_or_404(BloqueoAgenda, pk=pk)
+    with transaction.atomic():
+        DiaAgenda.bloquear(bloqueo.dia_id, exclusivo=True)
+        eliminados, _ = BloqueoAgenda.objects.filter(pk=pk).delete()
+        if eliminados:
+            registrar_accion(request.user, f'Se quitó el bloqueo de agenda para {bloqueo}.')
+    messages.success(request, 'Bloqueo quitado.')
+    return redirect('configuracion_admin')
+
+
+@never_cache
+@requiere_rol(puede_descargar_respaldo)
+@require_POST
+def descargar_respaldo(request):
+    try:
+        archivo = TemporaryFile(mode='w+b')
+        try:
+            escribir_respaldo(archivo)
+            archivo.seek(0)
+            return FileResponse(
+                archivo,
+                as_attachment=True,
+                filename=f'rg-beauty-respaldo-{timezone.localtime():%Y%m%d-%H%M%S}.json.gz',
+                content_type='application/gzip',
+            )
+        except BaseException:
+            archivo.close()
+            raise
+    except (CommandError, DatabaseError, OSError):
+        messages.error(request, 'No se pudo generar el respaldo. Inténtalo nuevamente.')
+        return redirect('configuracion_admin')
+
+
 def _disponibilidad_agenda(inicio, cantidad_dias, personal_id, servicio_id):
     dias = [inicio + timedelta(days=offset) for offset in range(cantidad_dias)]
     asignaciones = ServicioPersonal.objects.order_by()
@@ -770,6 +959,17 @@ def _disponibilidad_agenda(inicio, cantidad_dias, personal_id, servicio_id):
 
     horas = [time.fromisoformat(valor) for valor, _ in HORARIOS_DISPONIBLES]
     pendientes = {(dia, hora) for dia in dias for hora in horas}
+    bloqueos_por_dia = defaultdict(list)
+    for dia, desde, hasta in BloqueoAgenda.objects.filter(dia_id__in=dias).values_list(
+        'dia_id', 'desde', 'hasta',
+    ):
+        bloqueos_por_dia[dia].append((desde, hasta))
+    duracion_minima = min(duraciones.values(), default=timedelta(minutes=1))
+    bloqueados = {
+        (dia, hora) for dia, hora in pendientes
+        if dia in bloqueos_por_dia and intervalo_bloqueado(hora, duracion_minima, bloqueos_por_dia[dia])
+    }
+    pendientes.difference_update(bloqueados)
     opciones = list(duraciones.items())
     activas = Reserva.objects.filter(fecha__range=(dias[0], dias[-1])).exclude(estado='cancelado')
     ocupacion_parcial = set()
@@ -804,7 +1004,8 @@ def _disponibilidad_agenda(inicio, cantidad_dias, personal_id, servicio_id):
         for dia, hora in tuple(pendientes):
             inicio_hora = datetime.combine(dia, hora)
             if any(
-                all(inicio_hora >= fin or inicio_hora + duracion <= desde
+                (dia not in bloqueos_por_dia or not intervalo_bloqueado(hora, duracion, bloqueos_por_dia[dia]))
+                and all(inicio_hora >= fin or inicio_hora + duracion <= desde
                     for desde, fin in ocupadas.get((dia, profesional_id), ()))
                 for profesional_id, duracion in grupo
             ):
@@ -813,9 +1014,11 @@ def _disponibilidad_agenda(inicio, cantidad_dias, personal_id, servicio_id):
     return [
         {
             'fecha': dia,
+            'dia_bloqueado': any(desde is None for desde, _ in bloqueos_por_dia.get(dia, ())),
             'horarios': [
                 {
                     'hora': hora,
+                    'bloqueado': (dia, hora) in bloqueados,
                     'ocupado': (dia, hora) in pendientes,
                     'ocupado_parcial': (dia, hora) in ocupacion_parcial and (dia, hora) not in pendientes,
                 }

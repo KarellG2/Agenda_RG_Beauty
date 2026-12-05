@@ -2,7 +2,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import connection, models
 from django.db.models.functions import Lower, NullIf, Replace, Trim
 from django.utils import timezone
 
@@ -28,6 +28,64 @@ class ConfiguracionAbono(models.Model):
     @classmethod
     def porcentaje_actual(cls):
         return cls.objects.filter(pk=1).values_list('porcentaje', flat=True).first() or PORCENTAJE_ABONO_INICIAL
+
+
+class ProgramacionRespaldo(models.Model):
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    activa = models.BooleanField(default=False)
+    cada_horas = models.PositiveSmallIntegerField(default=6, validators=[MinValueValidator(1), MaxValueValidator(168)])
+    proximo = models.DateTimeField(null=True, blank=True)
+    reintentar_desde = models.DateTimeField(null=True, blank=True)
+    ejecucion = models.UUIDField(null=True, blank=True)
+    iniciada = models.DateTimeField(null=True, blank=True)
+    ultima_revision = models.DateTimeField(null=True, blank=True)
+    fallo_reciente = models.BooleanField(default=False)
+
+
+class RespaldoProgramado(models.Model):
+    id = models.AutoField(primary_key=True)
+    archivo = models.CharField(max_length=160, unique=True)
+    fecha = models.DateTimeField()
+
+
+class DiaAgenda(models.Model):
+    fecha = models.DateField(primary_key=True)
+
+    @classmethod
+    def bloquear(cls, fecha, *, exclusivo=False):
+        cls.objects.get_or_create(pk=fecha)
+        if exclusivo or connection.vendor not in {'mysql', 'postgresql'}:
+            cls.objects.select_for_update().get(pk=fecha)
+            return
+
+        # Las reservas de distintos profesionales pueden guardar en paralelo.
+        tabla = connection.ops.quote_name(cls._meta.db_table)
+        clausula = 'LOCK IN SHARE MODE' if connection.vendor == 'mysql' else 'FOR SHARE'
+        with connection.cursor() as cursor:
+            cursor.execute(f'SELECT fecha FROM {tabla} WHERE fecha = %s {clausula}', [fecha])
+
+
+class BloqueoAgenda(models.Model):
+    id = models.AutoField(primary_key=True)
+    dia = models.ForeignKey(DiaAgenda, on_delete=models.PROTECT)
+    desde = models.TimeField(null=True, blank=True)
+    hasta = models.TimeField(null=True, blank=True)
+    motivo = models.CharField(max_length=120, blank=True)
+
+    def __str__(self):
+        horario = f'{self.desde:%H:%M} a {self.hasta:%H:%M}' if self.desde else 'todo el día'
+        return f'{self.dia_id:%d/%m/%Y} · {horario}'
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(desde__isnull=True, hasta__isnull=True)
+                    | models.Q(desde__isnull=False, hasta__isnull=False, desde__lt=models.F('hasta'))
+                ),
+                name='bloqueo_agenda_intervalo_valido',
+            ),
+        ]
 
 
 # TABLA CLIENTE

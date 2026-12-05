@@ -4,7 +4,7 @@
 {% block title %}{% if reagendar %}Reagendar cita{% else %}Editar reserva{% endif %} | RG Beauty{% endblock %}
 {% block page_styles %}
 <link rel="stylesheet" href="{% static 'agendar-cliente.css' %}?v=3">
-{% if reagendar %}<script src="{% static 'reagendar-cita.js' %}?v=2" defer></script>{% endif %}
+<script src="{% static 'reagendar-cita.js' %}?v=2" defer></script>
 {% endblock %}
 {% block topbar %}{% if reagendar %}{{ block.super }}{% else %}{% include "admin_navbar.html" with active_page="agenda" %}{% endif %}{% endblock %}
 
@@ -24,7 +24,7 @@
         <header class="reserva-panel-cabecera">
             <h2 id="reserva-edit-title">Reserva de {{ reserva.id_cliente.nombre_c }}</h2>
         </header>
-        <form class="reserva-form" method="post"{% if reagendar %} data-horarios{% endif %}>
+        <form class="reserva-form" method="post" data-horarios>
             {% csrf_token %}
             <div class="reserva-form-cuerpo">
                 {% if form.non_field_errors %}
@@ -51,7 +51,7 @@
                         <div class="reserva-form-campos">
                             {% include "includes/campo_reserva.html" with campo=form.id_personal_servicio ancho_completo=True %}
                             {% include "includes/campo_reserva.html" with campo=form.fecha %}
-                            {% include "includes/campo_reserva.html" with campo=form.hora %}
+                            {% include "includes/campo_reserva.html" with campo=form.hora consultar_horarios=True %}
                             {% if form.estado %}
                                 {% include "includes/campo_reserva.html" with campo=form.estado ancho_completo=True %}
                             {% endif %}

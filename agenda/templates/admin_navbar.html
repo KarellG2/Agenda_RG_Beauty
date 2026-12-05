@@ -22,6 +22,7 @@
                     <li><a class="{% if active_page == 'servicios' %}is-active{% endif %}" href="{% url 'servicios_admin' %}">Servicios</a></li>
                     <li><a class="{% if active_page == 'notificaciones' %}is-active{% endif %}" href="{% url 'notificaciones_admin' %}">Notificaciones</a></li>
                     <li><a class="{% if active_page == 'auditoria' %}is-active{% endif %}" href="{% url 'auditoria_admin' %}">Auditoría</a></li>
+                    <li><a{% if active_page == 'configuracion' %} class="is-active" aria-current="page"{% endif %} href="{% url 'configuracion_admin' %}">Configuración</a></li>
                 {% endif %}
             </ul>
         </div>

@@ -32,6 +32,11 @@ urlpatterns = [
     path('editar_cliente/<int:pk>/', views.editar_cliente, name='editar_cliente'),
     path('agendar_cita_admin/', views.agendar_cita_admin, name='agendar_cita_admin'),
     path('vista_administracion/', views.vista_administracion, name='vista_administracion'),
+    path('vista_administracion/respaldo/', views.descargar_respaldo, name='descargar_respaldo'),
+    path('configuracion/', views.configuracion_admin, name='configuracion_admin'),
+    path('configuracion/bloqueos/<int:pk>/quitar/', views.quitar_bloqueo_agenda, name='quitar_bloqueo_agenda'),
+    path('configuracion/respaldos/programar/', views.programar_respaldo, name='programar_respaldo'),
+    path('configuracion/respaldos/<int:pk>/', views.descargar_respaldo_programado, name='descargar_respaldo_programado'),
     path('clientes_admin/', views.clientes_admin, name='clientes_admin'),
 
     # RESERVAS

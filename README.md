@@ -49,3 +49,65 @@ Los estáticos de la aplicación se recopilan con `collectstatic` y WhiteNoise l
 - Después de migrar, ejecuta `python manage.py createsuperuser` para crear el primer administrador con una contraseña ingresada de forma interactiva.
 - Ejecuta `python manage.py cargar_demo` para agregar profesionales, servicios y citas ficticias con distintos estados y pagos. El comando registra la carga y puede ejecutarse de nuevo en la misma base sin duplicarla. Para mostrar el portal cliente busca a **Lucía Arroyo** en el apartado **Clientes** del panel administrativo. El teléfono ficticio generado durante la carga es su contraseña.
 - Render Free suspende el servicio tras un periodo sin tráfico y su base de datos gratuita vence a los 30 días. Guarda un respaldo con `pg_dump` y la URL externa antes del vencimiento. Mantén los archivos de respaldo y las credenciales fuera del repositorio.
+
+### Respaldo desde el panel
+
+Entra como superusuario y ve a **Configuración → Respaldo de datos → Descargar respaldo**. El archivo `.json.gz` contiene clientes, reservas, bloqueos de agenda, pagos, servicios, profesionales, auditoría y cuentas con los hashes de sus contraseñas. Guárdalo en un lugar privado. Las sesiones y el historial de intentos de inicio de sesión se excluyen.
+
+Para recuperar los datos, configura una base de destino vacía con la misma versión del proyecto. Ejecuta estos comandos en orden.
+
+```powershell
+python manage.py migrate
+python manage.py loaddata "ruta/al/rg-beauty-respaldo-AAAAMMDD-HHMMSS.json.gz"
+```
+
+Las migraciones recrean el esquema. Configura por separado las variables de entorno de la instalación y entra con una cuenta del respaldo.
+
+### Programar respaldos desde Configuración
+
+En **Configuración → Respaldo de datos → Programar**, una cuenta superusuaria puede elegir un intervalo en minutos u horas y pulsar **Iniciar descargas**. El primer archivo se descarga al terminar la cuenta regresiva. El temporizador continúa al cambiar de sección en la misma pestaña mientras RG Beauty siga abierto y la sesión esté iniciada. Para detenerlo, vuelve a Configuración y pulsa **Detener**. Si el navegador solicita permiso para descargar varios archivos, concédelo solo a RG Beauty.
+
+### Programación de respaldos en el servidor
+
+En **Configuración → Respaldo de datos**, una cuenta superusuaria puede activar o pausar la programación, elegir un intervalo de 1 a 168 horas y descargar las copias que ya se guardaron. El panel indica si el servidor está revisando la programación y si hubo un error. El botón de descarga manual sigue disponible mientras se conecta el almacenamiento automático.
+
+En Render, configura un bucket S3 privado independiente de PostgreSQL. Mantén el acceso público desactivado y usa una credencial limitada a ese bucket. Agrega estas variables al servicio web y a la tarea programada mediante un grupo de entorno privado.
+
+| Variable | Valor |
+| --- | --- |
+| `RG_RESPALDOS_BUCKET` | Nombre del bucket privado |
+| `RG_RESPALDOS_ACCESS_KEY` | Identificador de la credencial |
+| `RG_RESPALDOS_SECRET_KEY` | Secreto de la credencial |
+| `RG_RESPALDOS_REGION` | Región del proveedor (`auto` para Cloudflare R2) |
+| `RG_RESPALDOS_ENDPOINT` | URL HTTPS del endpoint para proveedores S3 compatibles, como R2 |
+
+Despliega primero el servicio web para aplicar las migraciones. Luego crea un **Cron Job** en Render con el mismo repositorio, rama `main` y región que PostgreSQL. Render cobra un mínimo de USD 1 al mes por cada Cron Job. El Blueprint del repositorio conserva el plan actual y el Cron Job se crea por separado. [Precios de Cron Jobs](https://render.com/docs/cronjobs#compute-plans-and-billing)
+
+| Campo del Cron Job | Valor |
+| --- | --- |
+| Build Command | `python -m pip install -r requirements-render.txt` |
+| Command | `timeout 30m python manage.py ejecutar_respaldos_programados` |
+| Schedule | `*/15 * * * *` |
+
+En el Cron Job, agrega además `DJANGO_ENV=production`, `PYTHON_VERSION` con el mismo valor del servicio web, un `DJANGO_SECRET_KEY` generado para la tarea, `RENDER_EXTERNAL_HOSTNAME` con el dominio del servicio web y `DATABASE_URL` con la URL **interna** de PostgreSQL. Vincula el mismo grupo de entorno del bucket. Una vez desplegado, ejecuta **Trigger Run** y comprueba el estado en Configuración.
+
+El Cron Job verifica cada 15 minutos si corresponde una copia. El intervalo lo decide Romina en RG Beauty. La lista de descargas se guarda en la base, y los archivos quedan en el bucket bajo el prefijo `rg-beauty/`. Si se pierde la base, se pueden recuperar directamente desde el bucket. La restauración arranca con la programación pausada hasta que se configure en el entorno nuevo.
+
+### Respaldo automático de Render desde Windows
+
+Usa PowerShell desde la carpeta del proyecto. Si falta `env\render-admin`, prepara el entorno de mantenimiento.
+
+```powershell
+py -3.12 -m venv .\env\render-admin
+.\env\render-admin\Scripts\python.exe -m pip install -r requirements-render.txt
+```
+
+Copia la **External Database URL** de PostgreSQL desde Render y ejecuta el instalador. Guardará la primera copia y, si funciona la conexión, programará la siguiente. La URL queda cifrada con DPAPI para tu usuario de Windows.
+
+```powershell
+.\programar-respaldo.ps1 -CadaHoras 6 -DesdePortapapeles
+```
+
+Para programar cada 30 minutos, usa `.\programar-respaldo.ps1 -CadaMinutos 30 -DesdePortapapeles`. Si la credencial ya está guardada, puedes cambiar la frecuencia con `-CadaMinutos 30` o `-CadaHoras 12` usando el mismo instalador.
+
+Las copias se guardan en `%LOCALAPPDATA%\RGBeauty\Respaldos`. La tarea **RG Beauty - Respaldo Render** se ejecuta mientras tu sesión de Windows está iniciada. Si rotas la credencial, copia la URL nueva y agrega `-DesdePortapapeles`. Para generar una copia adicional sin cambiar la programación, usa `.\programar-respaldo.ps1 -Ejecutar`.

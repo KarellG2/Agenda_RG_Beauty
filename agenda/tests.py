@@ -1,12 +1,20 @@
 import hashlib
 import hmac
+import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
-from threading import Barrier
+from datetime import date, datetime, time, timedelta
+from gzip import open as abrir_respaldo
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Barrier, Event
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group, Permission
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import IntegrityError, connection, connections, transaction
 from django.test import Client, TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
@@ -14,19 +22,290 @@ from django.utils import timezone
 
 from .forms import PersonalForm, ReservaClienteForm
 from .models import (
+    BloqueoAgenda,
     Cliente,
     CategoriaServicio,
     ConfiguracionAbono,
+    DiaAgenda,
     Etiqueta,
     PagoAbono,
     Personal,
+    ProgramacionRespaldo,
     Reserva,
+    RespaldoProgramado,
     RegistrosAuditoria,
     Rol,
     Servicio,
     ServicioPersonal,
 )
 from .validators import PasswordRequirementsValidator
+from .respaldos import finalizar_respaldo, reservar_ejecucion_respaldo
+
+
+class RespaldoTests(TransactionTestCase):
+    def setUp(self):
+        self.respaldo_url = reverse('descargar_respaldo')
+        self.configuracion_url = reverse('configuracion_admin')
+        self.admin = get_user_model().objects.create_superuser(
+            username='admin-respaldo', password='clave-de-pruebas',
+        )
+
+    def test_requiere_superusuario_y_post_con_csrf(self):
+        self.assertEqual(self.client.post(self.respaldo_url).status_code, 302)
+        staff = get_user_model().objects.create_user(username='personal-respaldo', is_staff=True)
+        self.client.force_login(staff)
+        self.assertEqual(self.client.post(self.respaldo_url).status_code, 403)
+        self.assertNotContains(self.client.get(self.configuracion_url), 'Descargar respaldo')
+        self.assertNotContains(self.client.get(self.configuracion_url), 'respaldo-temporizador')
+        self.assertNotContains(self.client.get(reverse('vista_administracion')), 'respaldo-segundo-plano')
+
+        navegador = Client(enforce_csrf_checks=True)
+        navegador.force_login(self.admin)
+        configuracion = navegador.get(self.configuracion_url)
+        self.assertContains(configuracion, 'Descargar respaldo')
+        self.assertContains(configuracion, 'respaldo-temporizador')
+        dashboard = navegador.get(reverse('vista_administracion'))
+        self.assertContains(dashboard, 'respaldo-segundo-plano')
+        self.assertEqual(dashboard.context['clave_sesion_respaldo'], configuracion.context['clave_sesion_respaldo'])
+        self.assertNotContains(dashboard, navegador.cookies['sessionid'].value)
+        self.assertEqual(navegador.get(self.respaldo_url).status_code, 405)
+        self.assertEqual(navegador.post(self.respaldo_url).status_code, 403)
+
+    def test_descarga_restaurable_con_datos_y_permisos(self):
+        call_command('cargar_demo', stdout=StringIO())
+        dia = DiaAgenda.objects.create(fecha=timezone.localdate())
+        BloqueoAgenda.objects.create(dia=dia, motivo='Feriado de prueba')
+        grupo = Group.objects.create(name='Agenda respaldo')
+        grupo.permissions.add(Permission.objects.get(
+            content_type__app_label='agenda', codename='view_reserva',
+        ))
+        self.admin.groups.add(grupo)
+        totales = {
+            modelo: modelo.objects.count() for modelo in (
+                Cliente, Reserva, PagoAbono, Personal, Servicio, RegistrosAuditoria, BloqueoAgenda,
+            )
+        }
+
+        navegador = Client(enforce_csrf_checks=True)
+        navegador.force_login(self.admin)
+        navegador.get(self.configuracion_url)
+        respuesta = navegador.post(self.respaldo_url, {
+            'csrfmiddlewaretoken': navegador.cookies['csrftoken'].value,
+        })
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta['Content-Type'], 'application/gzip')
+        self.assertIn('attachment; filename="rg-beauty-respaldo-', respuesta['Content-Disposition'])
+        self.assertIn('no-store', respuesta['Cache-Control'])
+
+        with TemporaryDirectory() as temporal:
+            archivo = Path(temporal) / 'respaldo.json.gz'
+            with archivo.open('wb') as salida:
+                salida.writelines(respuesta.streaming_content)
+            respuesta.close()
+            call_command('flush', interactive=False, verbosity=0)
+            call_command('loaddata', archivo, verbosity=0)
+
+        for modelo, total in totales.items():
+            self.assertEqual(modelo.objects.count(), total)
+        admin_restaurado = get_user_model().objects.get(username=self.admin.username)
+        self.assertTrue(admin_restaurado.is_superuser)
+        self.assertTrue(admin_restaurado.check_password('clave-de-pruebas'))
+        self.assertTrue(admin_restaurado.groups.get().permissions.filter(codename='view_reserva').exists())
+        self.assertEqual(Personal.objects.get(usuario=admin_restaurado).nombre, self.admin.username)
+
+    def test_comando_publica_solo_archivos_completos(self):
+        with TemporaryDirectory() as temporal:
+            carpeta = Path(temporal)
+            salida = StringIO()
+            call_command('respaldar_datos', carpeta, stdout=salida)
+            copia = Path(salida.getvalue().strip())
+            self.assertEqual(copia.parent, carpeta.resolve())
+            with abrir_respaldo(copia, 'rt', encoding='utf-8') as archivo:
+                registros = json.load(archivo)
+            self.assertTrue(any(
+                fila['model'] == 'auth.user' and fila['fields']['username'] == self.admin.username
+                for fila in registros
+            ))
+
+            with patch('agenda.management.commands.respaldar_datos.escribir_respaldo', side_effect=OSError):
+                with self.assertRaises(CommandError):
+                    call_command('respaldar_datos', carpeta, stdout=StringIO())
+            self.assertEqual(list(carpeta.iterdir()), [copia])
+
+    def test_programacion_guarda_y_descarga_copias_y_se_puede_pausar(self):
+        self.client.force_login(self.admin)
+        url = reverse('programar_respaldo')
+        with TemporaryDirectory() as carpeta, override_settings(RESPALDOS_ALMACENAMIENTO={
+            'BACKEND': 'django.core.files.storage.FileSystemStorage',
+            'OPTIONS': {'location': carpeta},
+        }):
+            self.assertRedirects(self.client.post(url, {'activa': 'on', 'cada_horas': 6}), self.configuracion_url)
+            self.assertContains(self.client.get(self.configuracion_url), 'Esperando al programador')
+            call_command('ejecutar_respaldos_programados', stdout=StringIO())
+            copia = RespaldoProgramado.objects.get()
+            programa = ProgramacionRespaldo.objects.get()
+            self.assertGreater(programa.proximo, timezone.now() + timedelta(hours=5, minutes=59))
+            call_command('ejecutar_respaldos_programados', stdout=StringIO())
+            self.assertEqual(RespaldoProgramado.objects.count(), 1)
+
+            detalle = reverse('descargar_respaldo_programado', args=[copia.pk])
+            self.assertContains(self.client.get(self.configuracion_url), detalle)
+            respuesta = self.client.get(detalle)
+            self.assertEqual(respuesta['Content-Type'], 'application/gzip')
+            self.assertIn('no-store', respuesta['Cache-Control'])
+            with (Path(carpeta) / copia.archivo).open('rb') as archivo:
+                self.assertEqual(b''.join(respuesta.streaming_content), archivo.read())
+            respuesta.close()
+            with abrir_respaldo(Path(carpeta) / copia.archivo, 'rt', encoding='utf-8') as archivo:
+                registros = json.load(archivo)
+            self.assertTrue(any(fila['model'] == 'auth.user' for fila in registros))
+            self.assertFalse(any(fila['model'] == 'agenda.programacionrespaldo' for fila in registros))
+
+            self.assertRedirects(self.client.post(url, {'cada_horas': 6}), self.configuracion_url)
+            call_command('ejecutar_respaldos_programados', stdout=StringIO())
+            programa.refresh_from_db()
+            self.assertFalse(programa.activa)
+            self.assertEqual(RespaldoProgramado.objects.count(), 1)
+            self.assertContains(self.client.get(self.configuracion_url), 'Pausada')
+
+    def test_solo_superusuarios_pueden_programar_y_descargar_copias(self):
+        url = reverse('programar_respaldo')
+        self.assertEqual(self.client.post(url, {'activa': 'on', 'cada_horas': 6}).status_code, 302)
+        staff = get_user_model().objects.create_user(username='gestion-programacion', is_staff=True)
+        self.client.force_login(staff)
+        self.assertEqual(self.client.post(url, {'activa': 'on', 'cada_horas': 6}).status_code, 403)
+        detalle = reverse('descargar_respaldo_programado', args=[1])
+        self.assertEqual(self.client.get(detalle).status_code, 403)
+        self.assertNotContains(self.client.get(self.configuracion_url), 'Guardar programación')
+
+        navegador = Client(enforce_csrf_checks=True)
+        navegador.force_login(self.admin)
+        self.assertEqual(navegador.get(url).status_code, 405)
+        self.assertEqual(navegador.post(url, {'activa': 'on', 'cada_horas': 6}).status_code, 403)
+        self.assertFalse(ProgramacionRespaldo.objects.exists())
+
+    @override_settings(RESPALDOS_ALMACENAMIENTO=None)
+    def test_rechaza_intervalos_invalidos_y_activacion_sin_almacenamiento(self):
+        self.client.force_login(self.admin)
+        url = reverse('programar_respaldo')
+        respuesta = self.client.post(url, {'activa': 'on', 'cada_horas': 0})
+        self.assertIn('cada_horas', respuesta.context['form_respaldo'].errors)
+        self.assertContains(
+            self.client.post(url, {'activa': 'on', 'cada_horas': 6}),
+            'Primero conecta el almacenamiento privado de respaldos.',
+        )
+        self.assertFalse(ProgramacionRespaldo.objects.exists())
+
+    def test_ejecucion_en_curso_e_intento_fallido_se_vuelven_a_revisar(self):
+        ahora = timezone.now()
+        ProgramacionRespaldo.objects.create(activa=True, proximo=ahora)
+        ejecucion = reservar_ejecucion_respaldo(ahora)
+        self.assertIsNotNone(ejecucion)
+        self.assertIsNone(reservar_ejecucion_respaldo(ahora + timedelta(minutes=1)))
+        finalizar_respaldo(ejecucion)
+        programa = ProgramacionRespaldo.objects.get()
+        self.assertTrue(programa.fallo_reciente)
+        self.assertIsNone(reservar_ejecucion_respaldo(programa.reintentar_desde - timedelta(seconds=1)))
+        self.assertIsNotNone(reservar_ejecucion_respaldo(programa.reintentar_desde))
+
+
+class BloqueoAgendaTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        usuarios = get_user_model().objects
+        cls.admin = usuarios.create_user(username='gestion-bloqueos', is_staff=True)
+        cliente = Cliente.objects.create(
+            nombre_c='Cliente de agenda', telefono='+56912345678', correo='agenda@example.invalid',
+            usuario=usuarios.create_user(username='cliente-bloqueos'),
+        )
+        personal = Personal.objects.create(
+            nombre='Profesional de agenda', años_experiencia=1,
+            id_rol=Rol.objects.create(nombre_rol='Estilista'),
+            usuario=usuarios.create_user(username='profesional-bloqueos'),
+        )
+        cls.asignacion = ServicioPersonal.objects.create(
+            id_servicio=Servicio.objects.create(nombre_s='Corte'), id_personal=personal,
+            duracion_aproximada=90, precio=10000,
+        )
+        cls.fecha = timezone.localdate() + timedelta(days=3)
+        cls.reserva = Reserva.objects.create(
+            fecha=cls.fecha, hora=time(14), id_cliente=cliente, id_personal=personal,
+            id_personal_servicio=cls.asignacion,
+        )
+
+    def setUp(self):
+        self.configuracion = reverse('configuracion_admin')
+        self.editar = reverse('reserva_editar', args=[self.reserva.pk])
+        self.agendar = reverse('agendar_cita')
+        self.client.force_login(self.admin)
+        self.navegador_cliente = Client()
+        self.navegador_cliente.force_login(self.reserva.id_cliente.usuario)
+
+    def bloquear(self, fecha, **horario):
+        return self.client.post(self.configuracion, {
+            'fecha': fecha.isoformat(), 'tipo': 'horas' if horario else 'dia', **horario,
+        })
+
+    def horas_visibles(self, navegador, url, fecha):
+        respuesta = navegador.get(url, {'horarios': fecha.isoformat(), 'servicio': self.asignacion.pk})
+        return dict(respuesta.json()['horarios'])
+
+    def test_cierre_y_reapertura_del_dia_conserva_la_reserva_existente(self):
+        self.assertRedirects(self.bloquear(self.fecha), self.configuracion)
+        self.assertRedirects(self.bloquear(self.fecha), self.configuracion)
+        bloqueo = BloqueoAgenda.objects.get()
+        self.assertContains(self.client.get(self.configuracion), 'Todo el día')
+        agenda = reverse('agendar_cita_admin')
+        self.assertContains(self.client.get(agenda, {'fecha': self.fecha}), 'Día bloqueado')
+        self.assertContains(self.client.get(agenda, {'fecha': self.fecha, 'vista': 'semanal'}), 'Día bloqueado')
+        self.assertEqual(self.horas_visibles(self.navegador_cliente, self.agendar, self.fecha), {})
+        self.assertEqual(set(self.horas_visibles(self.client, self.editar, self.fecha)), {'14:00'})
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.estado, 'pendiente')
+
+        quitar = reverse('quitar_bloqueo_agenda', args=[bloqueo.pk])
+        self.assertEqual(self.navegador_cliente.post(quitar).status_code, 403)
+        self.assertEqual(self.client.get(quitar).status_code, 405)
+        self.assertRedirects(self.client.post(quitar), self.configuracion)
+        self.assertIn('09:00', self.horas_visibles(self.navegador_cliente, self.agendar, self.fecha))
+        self.assertEqual(RegistrosAuditoria.objects.filter(accion__contains='bloque').count(), 2)
+
+    def test_franja_horaria_impide_guardar_citas_y_detecta_traslapes(self):
+        fecha = self.fecha + timedelta(days=1)
+        self.assertRedirects(self.bloquear(fecha, desde='10:30', hasta='11:00'), self.configuracion)
+        horas = self.horas_visibles(self.navegador_cliente, self.agendar, fecha)
+        self.assertIn('09:00', horas)
+        self.assertNotIn('10:00', horas)
+        self.assertIn('11:00', horas)
+        self.assertNotIn('10:00', self.horas_visibles(self.navegador_cliente, self.editar, fecha))
+        self.assertNotIn('10:00', self.horas_visibles(self.client, self.editar, fecha))
+        self.assertContains(self.client.get(reverse('agendar_cita_admin'), {'fecha': fecha}), '10:00 · Bloqueado')
+
+        datos = {
+            'profesional': self.asignacion.id_personal_id, 'id_personal_servicio': self.asignacion.pk,
+            'fecha': fecha.isoformat(), 'hora': '10:00', 'estado': 'pendiente',
+        }
+        for navegador, ruta in (
+            (self.navegador_cliente, self.agendar), (self.navegador_cliente, self.editar), (self.client, self.editar),
+        ):
+            self.assertContains(navegador.post(ruta, datos), 'La agenda está bloqueada para ese horario.')
+        self.assertEqual(Reserva.objects.count(), 1)
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.fecha, self.fecha)
+        self.assertRedirects(
+            self.navegador_cliente.post(self.editar, {**datos, 'hora': '11:00'}), reverse('ver_citas_cliente'),
+        )
+
+    def test_formulario_rechaza_fechas_pasadas_e_intervalos_invalidos(self):
+        self.assertContains(self.bloquear(self.fecha, desde='11:00', hasta='10:00'), 'debe ser posterior')
+        self.assertContains(self.bloquear(self.fecha, desde='10:00'), 'Ingresa la hora de término.')
+        ayer = timezone.localdate() - timedelta(days=1)
+        self.assertContains(self.bloquear(ayer), 'Selecciona la fecha de hoy o una posterior.')
+        self.assertEqual(BloqueoAgenda.objects.count(), 0)
+        self.assertEqual(self.navegador_cliente.post(self.configuracion, {'fecha': self.fecha, 'tipo': 'dia'}).status_code, 403)
+        profesional = Client()
+        profesional.force_login(self.asignacion.id_personal.usuario)
+        self.assertEqual(profesional.get(self.configuracion).status_code, 403)
 
 
 class ServicioAdminTests(TestCase):
@@ -1251,15 +1530,15 @@ class ReservaCrudTests(TestCase):
         self.assertContains(self.client.get(pagar), 'No tienes citas disponibles para pagar.')
 
     def test_abono_configurable_no_cambia_un_pago_registrado(self):
-        url = reverse('vista_administracion')
+        url = reverse('configuracion_admin')
         admin = get_user_model().objects.create_user(username='gestora-abonos', is_staff=True)
         gestion = Client()
         gestion.force_login(admin)
         self.assertEqual(self.client.post(url, {'porcentaje': 30}).status_code, 403)
         self.assertContains(gestion.get(url), 'value="20"')
-        self.assertContains(gestion.post(url, {'porcentaje': 101}), 'El porcentaje debe estar entre 1 y 100.')
+        self.assertContains(gestion.post(url, {'accion': 'abono', 'porcentaje': 101}), 'El porcentaje debe estar entre 1 y 100.')
         self.assertEqual(ConfiguracionAbono.porcentaje_actual(), 20)
-        self.assertRedirects(gestion.post(url, {'porcentaje': 30}), url)
+        self.assertRedirects(gestion.post(url, {'accion': 'abono', 'porcentaje': 30}), url)
         self.assertTrue(RegistrosAuditoria.objects.filter(accion__contains='del 20 % al 30 %').exists())
 
         pagar = reverse('pagar_cita_cliente')
@@ -1272,7 +1551,7 @@ class ReservaCrudTests(TestCase):
         self.assertRedirects(
             self.client.post(pagar, {**datos, 'porcentaje_abono': '30'}), reverse('ver_citas_cliente'),
         )
-        self.assertRedirects(gestion.post(url, {'porcentaje': 40}), url)
+        self.assertRedirects(gestion.post(url, {'accion': 'abono', 'porcentaje': 40}), url)
         self.reserva.refresh_from_db()
         self.assertEqual(self.reserva.porcentaje_abono_acordado, 30)
         self.assertEqual(self.reserva.monto_abono, 5400)
@@ -1407,6 +1686,55 @@ class ReservaCrudTests(TestCase):
 
 
 class ReservaConcurrenciaTests(TransactionTestCase):
+    @skipUnlessDBFeature('has_select_for_update')
+    def test_bloqueo_confirmado_durante_el_agendamiento_se_respeta_al_guardar(self):
+        personal = Personal.objects.create(
+            nombre='Profesional de prueba', años_experiencia=1,
+            id_rol=Rol.objects.create(nombre_rol='Rol de prueba'),
+        )
+        asignacion = ServicioPersonal.objects.create(
+            id_personal=personal, id_servicio=Servicio.objects.create(nombre_s='Servicio de prueba'),
+            duracion_aproximada=60, precio=5000,
+        )
+        fecha = (timezone.localdate() + timedelta(days=1)).isoformat()
+        admin = get_user_model().objects.create_user(username='admin-bloqueo-concurrente', is_staff=True)
+        self.client.force_login(admin)
+        formulario_validado = Event()
+        bloqueo_guardado = Event()
+        validar = ReservaClienteForm.is_valid
+
+        def esperar_bloqueo(formulario):
+            valido = validar(formulario)
+            formulario_validado.set()
+            if not bloqueo_guardado.wait(10):
+                raise TimeoutError('El bloqueo no terminó a tiempo.')
+            return valido
+
+        def reservar():
+            try:
+                return Client().post(reverse('agendar_cita'), {
+                    'profesional': personal.pk, 'id_personal_servicio': asignacion.pk,
+                    'fecha': fecha, 'hora': '10:00', 'nombre_cliente': 'Cliente de prueba',
+                    'telefono_cliente': '+56 9 1234 5678', 'correo_cliente': 'cliente@example.invalid',
+                })
+            finally:
+                connections.close_all()
+
+        configuracion = reverse('configuracion_admin')
+        with patch.object(ReservaClienteForm, 'is_valid', esperar_bloqueo):
+            with ThreadPoolExecutor(max_workers=1) as hilo:
+                solicitud = hilo.submit(reservar)
+                try:
+                    self.assertTrue(formulario_validado.wait(10))
+                    self.assertRedirects(self.client.post(configuracion, {'fecha': fecha, 'tipo': 'dia'}), configuracion)
+                finally:
+                    bloqueo_guardado.set()
+                respuesta = solicitud.result(timeout=10)
+
+        self.assertContains(respuesta, 'La agenda está bloqueada para ese horario.')
+        self.assertFalse(Reserva.objects.exists())
+        self.assertFalse(Cliente.objects.exists())
+
     @skipUnlessDBFeature('has_select_for_update')
     def test_rechaza_dos_reservas_simultaneas_para_el_mismo_horario(self):
         self.comprobar_competencia_por_horario(('10:00', '10:00'))

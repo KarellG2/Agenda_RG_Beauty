@@ -95,15 +95,6 @@
                 </a>
             {% endfor %}
         </div>
-        {% if form_abono %}
-            <form method="post" class="rg-payment-settings">
-                {% csrf_token %}
-                {{ form_abono.porcentaje.label_tag }}
-                {{ form_abono.porcentaje }}
-                <button class="btn-outline" type="submit">Guardar porcentaje</button>
-                {{ form_abono.porcentaje.errors }}
-            </form>
-        {% endif %}
     </section>
 
     <details class="admin-section dashboard-demand">

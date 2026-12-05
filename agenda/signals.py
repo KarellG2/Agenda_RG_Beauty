@@ -6,8 +6,8 @@ from .models import Personal, Rol
 
 #hecho con ia
 @receiver(post_save, sender=get_user_model())
-def crear_personal_para_superusuario(sender, instance, created, **kwargs):
-    if not instance.is_superuser:
+def crear_personal_para_superusuario(sender, instance, raw, **kwargs):
+    if raw or not instance.is_superuser:
         return
 
     if Personal.objects.filter(usuario=instance).exists():

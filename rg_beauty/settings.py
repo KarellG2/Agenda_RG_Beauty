@@ -91,6 +91,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'agenda.respaldos.contexto_respaldo_navegador',
             ],
         },
     },
@@ -191,6 +192,27 @@ if PRODUCCION:
         'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
         'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
     }
+
+RESPALDOS_ALMACENAMIENTO = None
+if not PRODUCCION:
+    RESPALDOS_ALMACENAMIENTO = {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+        'OPTIONS': {'location': BASE_DIR / 'backups' / 'programados', 'file_permissions_mode': 0o600},
+    }
+elif all(os.getenv(clave) for clave in ('RG_RESPALDOS_BUCKET', 'RG_RESPALDOS_ACCESS_KEY', 'RG_RESPALDOS_SECRET_KEY')):
+    RESPALDOS_ALMACENAMIENTO = {
+        'BACKEND': 'storages.backends.s3.S3Storage',
+        'OPTIONS': {
+            'bucket_name': os.getenv('RG_RESPALDOS_BUCKET'),
+            'access_key': os.getenv('RG_RESPALDOS_ACCESS_KEY'),
+            'secret_key': os.getenv('RG_RESPALDOS_SECRET_KEY'),
+            'endpoint_url': os.getenv('RG_RESPALDOS_ENDPOINT') or None,
+            'region_name': os.getenv('RG_RESPALDOS_REGION') or 'us-east-1',
+            'location': 'rg-beauty',
+            'default_acl': None,
+        },
+    }
+
 LOGIN_REDIRECT_URL = '/agendar_cita_admin/'
 LOGIN_URL = '/login/'
 LOGOUT_REDIRECT_URL = '/'
