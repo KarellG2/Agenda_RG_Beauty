@@ -177,6 +177,10 @@ MERCADO_PAGO_ACTIVO = os.getenv('MERCADO_PAGO_ACTIVO', '').lower() == 'true'
 MERCADO_PAGO_WEBHOOK_SECRET = os.getenv('MERCADO_PAGO_WEBHOOK_SECRET', '')
 MERCADO_PAGO_PUBLIC_URL = os.getenv('MERCADO_PAGO_PUBLIC_URL', '').rstrip('/')
 
+TEXTBEE_API_KEY = os.getenv('TEXTBEE_API_KEY', '').strip()
+TEXTBEE_DEVICE_ID = os.getenv('TEXTBEE_DEVICE_ID', '').strip()
+TEXTBEE_LIMITE_DIARIO = int(os.getenv('TEXTBEE_LIMITE_DIARIO', '45'))
+
 USE_I18N = True
 
 USE_TZ = True

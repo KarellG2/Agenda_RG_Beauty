@@ -47,7 +47,13 @@ Los estáticos de la aplicación se recopilan con `collectstatic` y WhiteNoise l
 - Ejecuta las migraciones y las pruebas con una base PostgreSQL aislada antes de cargar datos de demostración. El esquema se crea desde las migraciones de Django.
 - Desde un entorno de Python separado con `requirements-render.txt`, configura temporalmente `DJANGO_ENV=production`, `DJANGO_SECRET_KEY`, `RENDER_EXTERNAL_HOSTNAME` y `DATABASE_URL` con la **External Database URL** y TLS. Limita el acceso externo de PostgreSQL a tu IP mientras lo usas. Confirma que apunta a la base de Render antes de crear datos.
 - Después de migrar, ejecuta `python manage.py createsuperuser` para crear el primer administrador con una contraseña ingresada de forma interactiva.
-- Ejecuta `python manage.py cargar_demo` para agregar profesionales, servicios y citas ficticias con distintos estados y pagos. El comando registra la carga y puede ejecutarse de nuevo en la misma base sin duplicarla. Para mostrar el portal cliente busca a **Lucía Arroyo** en el apartado **Clientes** del panel administrativo. El teléfono ficticio generado durante la carga es su contraseña.
+- Ejecuta `python manage.py cargar_demo` para agregar profesionales, servicios y citas ficticias con distintos estados y pagos. El comando registra la carga y puede ejecutarse de nuevo en la misma base sin duplicarla. Para probar el acceso de cliente usa un número de prueba que pueda recibir SMS.
+
+### Acceso de clientes por SMS
+
+Vincula un Android con SIM a tu cuenta de TextBee y prueba el envío a un número autorizado. Configura `TEXTBEE_API_KEY` en **Environment** del servicio web de Render. El servidor usa el dispositivo predeterminado de TextBee. Puedes seleccionar otro con `TEXTBEE_DEVICE_ID`. El teléfono debe estar conectado y con permiso de envío de SMS. [Guía de TextBee](https://textbee.dev/docs/getting-started)
+
+El código verifica el acceso de clientes, la primera reserva y el cambio de celular desde **Mi cuenta**. Dura cinco minutos y admite hasta cinco intentos. El reenvío tiene una pausa de un minuto y un máximo de cinco envíos por celular por hora. `TEXTBEE_LIMITE_DIARIO` permite ajustar el límite global de solicitudes de envío, que comienza en 45 por día. Las pruebas de Django simulan TextBee.
 - Render Free suspende el servicio tras un periodo sin tráfico y su base de datos gratuita vence a los 30 días. Guarda un respaldo con `pg_dump` y la URL externa antes del vencimiento. Mantén los archivos de respaldo y las credenciales fuera del repositorio.
 
 ### Respaldo desde el panel

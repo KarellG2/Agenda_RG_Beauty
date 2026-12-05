@@ -1,6 +1,5 @@
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
-from hashlib import sha256
 from tempfile import TemporaryFile
 from uuid import uuid4
 
@@ -17,20 +16,21 @@ from django.contrib.auth import (
     update_session_auth_hash,
 )
 from django.contrib.auth.decorators import user_passes_test
-from django.contrib.auth.signals import user_login_failed
 from django.core.management import CommandError
 from django.db.models import Case, Count, Exists, F, Max, Min, OuterRef, Q, Value, When
 from django.db.models.functions import ExtractWeekDay
 from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from .models import *
-from . import mercado_pago
+from . import mercado_pago, sms
 from .respaldos import almacenamiento_respaldos, escribir_respaldo, puede_descargar_respaldo
 from .utility import registrar_accion
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
 from django.core.paginator import Paginator
 from functools import wraps
@@ -123,13 +123,7 @@ def dashboard(request):
 @never_cache
 @user_passes_test(es_cliente, login_url='login_cliente')
 def ver_citas_cliente(request):
-    cliente = None
-    if request.user.is_authenticated and not request.user.is_staff:
-        cliente = Cliente.objects.filter(usuario=request.user).first()
-    if cliente is None:
-        cliente_id = request.session.get('cliente_id')
-        if cliente_id:
-            cliente = Cliente.objects.filter(id_cliente=cliente_id).first()
+    cliente = _cliente_actual(request)
     if cliente is None:
         return redirect('login_cliente')
 
@@ -180,12 +174,7 @@ def ver_citas_cliente(request):
 
 def _cliente_actual(request):
     if request.user.is_authenticated and not request.user.is_staff:
-        cliente = Cliente.objects.filter(usuario=request.user).first()
-        if cliente:
-            return cliente
-    cliente_id = request.session.get('cliente_id')
-    if cliente_id:
-        return Cliente.objects.filter(id_cliente=cliente_id).first()
+        return Cliente.objects.filter(usuario=request.user).first()
     return None
 
 
@@ -569,70 +558,69 @@ def agendar_cita(request):
     if request.method == 'POST':
         form = ReservaClienteForm(request.POST, cliente=cliente)
         if form.is_valid():
-            user_model = get_user_model()
-            nuevo_usuario = None
+            if request.user.is_authenticated:
+                return _guardar_cita_cliente(request, form, cliente)
             with transaction.atomic():
-                servicio = form.cleaned_data['id_personal_servicio']
-                if not _validar_horario_al_guardar(
-                    form, servicio,
-                    form.cleaned_data['fecha'],
-                    datetime.strptime(form.cleaned_data['hora'], '%H:%M').time(),
-                ):
-                    return render(request, 'agendar_cita_cliente.html', {'form': form})
-                if cliente is None:
-                    correo = form.cleaned_data['correo_cliente'].strip().lower()
-                    telefono = form.cleaned_data['telefono_cliente']
-                    try:
-                        with transaction.atomic():
-                            cliente = Cliente.objects.create(
-                                nombre_c=form.cleaned_data['nombre_cliente'].strip(),
-                                telefono=telefono,
-                                correo=correo,
-                            )
-                    except IntegrityError:
-                        if not form.marcar_contacto_registrado():
-                            raise
-                        return render(request, 'agendar_cita_cliente.html', {'form': form})
-
-                    nuevo_usuario = user_model.objects.create_user(
-                        username=f'cliente_{uuid4().hex}',
-                        email=correo,
-                        password=telefono,
-                    )
-                    cliente.usuario = nuevo_usuario
-                    cliente.save(update_fields=['usuario'])
-
-                cliente = Cliente.objects.select_for_update().filter(
-                    pk=cliente.pk, usuario_id=cliente.usuario_id,
-                ).first()
-                if cliente is None:
-                    return redirect('login_cliente')
-                reserva = form.save(commit=False)
-                reserva.id_cliente = cliente
-                reserva.id_personal = reserva.id_personal_servicio.id_personal
-                reserva.save()
-                form.save_m2m()
-
-            if request.user.is_staff:
-                registrar_accion(
-                    request.user,
-                    f'Se creó la reserva #{reserva.pk}.',
-                )
-            if nuevo_usuario and not request.user.is_authenticated:
-                login(
-                    request,
-                    nuevo_usuario,
-                    backend='django.contrib.auth.backends.ModelBackend',
-                )
-            request.session['cliente_id'] = cliente.id_cliente
-            messages.success(
-                request,
-                'La cita se guardó correctamente. Tu cuenta está lista y ya iniciaste sesión.',
-            )
-            return redirect('ver_citas_cliente')
+                disponible = _validar_formulario_cita_cliente(form)
+            if disponible:
+                datos = {campo: form[campo].value() for campo in form.fields}
+                try:
+                    _iniciar_codigo_cliente(request, 'reserva', form.cleaned_data['telefono_cliente'], datos)
+                except sms.ErrorSMS as error:
+                    form.add_error(None, str(error))
+                else:
+                    return redirect('verificar_codigo')
     else:
         form = ReservaClienteForm(cliente=cliente)
     return render(request, 'agendar_cita_cliente.html', {'form': form})
+
+
+def _validar_formulario_cita_cliente(form):
+    datos = form.cleaned_data
+    return _validar_horario_al_guardar(
+        form, datos['id_personal_servicio'], datos['fecha'], time.fromisoformat(datos['hora']),
+    )
+
+
+def _guardar_cita_cliente(request, form, cliente=None):
+    with transaction.atomic():
+        if not _validar_formulario_cita_cliente(form):
+            return render(request, 'agendar_cita_cliente.html', {'form': form})
+        if cliente is None:
+            try:
+                with transaction.atomic():
+                    cliente = Cliente.objects.create(
+                        nombre_c=form.cleaned_data['nombre_cliente'].strip(),
+                        telefono=form.cleaned_data['telefono_cliente'],
+                        correo=form.cleaned_data['correo_cliente'].strip().lower(),
+                    )
+            except IntegrityError:
+                if not form.marcar_contacto_registrado():
+                    raise
+                return render(request, 'agendar_cita_cliente.html', {'form': form})
+            cliente.usuario = get_user_model().objects.create_user(
+                username=f'cliente_{uuid4().hex}', email=cliente.correo,
+            )
+            cliente.save(update_fields=['usuario'])
+        else:
+            cliente = Cliente.objects.select_for_update().filter(
+                pk=cliente.pk, usuario_id=request.user.pk,
+            ).first()
+            if cliente is None:
+                return redirect('login_cliente')
+        reserva = form.save(commit=False)
+        reserva.id_cliente = cliente
+        reserva.id_personal = reserva.id_personal_servicio.id_personal
+        reserva.save()
+        form.save_m2m()
+
+    if request.user.is_staff:
+        registrar_accion(request.user, f'Se creó la reserva #{reserva.pk}.')
+    if not request.user.is_authenticated:
+        login(request, cliente.usuario, backend='django.contrib.auth.backends.ModelBackend')
+        request.session.set_expiry(0)
+    messages.success(request, 'La cita se guardó correctamente.')
+    return redirect('ver_citas_cliente')
 
 #VISTA ADMINISTRACION
 
@@ -1481,17 +1469,18 @@ def servicio_editar(request, pk):
 def editar_cliente(request, pk):
     cliente = get_object_or_404(Cliente, pk=pk)
     if request.method == 'POST':
-        telefono_anterior = cliente.telefono
         form = ClienteUpdateForm(request.POST, instance=cliente)
         if form.is_valid():
             with transaction.atomic():
+                cliente_bloqueado = get_object_or_404(Cliente.objects.select_for_update(), pk=pk)
                 cliente_actualizado = form.guardar_contacto()
                 if cliente_actualizado is None:
                     return render(request, 'forms/editar_clientes.html', {'form': form, 'cliente': cliente})
                 cliente = cliente_actualizado
                 usuario = cliente.usuario
-                if usuario and cliente.telefono != telefono_anterior and usuario.check_password(telefono_anterior):
-                    usuario.set_password(cliente.telefono)
+                cambio_telefono = form.cleaned_data['telefono'][1:] != cliente_bloqueado.telefono_identidad
+                if cambio_telefono and usuario and not es_personal(usuario):
+                    usuario.set_unusable_password()
                     usuario.save(update_fields=['password'])
                 registrar_accion(request.user, f'Se actualizó el cliente "{cliente.nombre_c}".')
             messages.success(request, 'El cliente se actualizó correctamente.')
@@ -1647,58 +1636,117 @@ def login_view(request):
         form = AutenticacionForm()
     return render(request, 'login_admin.html', {'form': form, 'next': destino})
 
+_SESION_SMS = 'codigo_cliente_sms'
+
+
+def _cliente_para_sms(telefono):
+    cliente = clientes_por_telefono_chileno(telefono).select_related('usuario').filter(
+        usuario__is_active=True, usuario__is_staff=False,
+    ).first()
+    if cliente and not es_personal(cliente.usuario):
+        return cliente
+    return None
+
+
+def _iniciar_codigo_cliente(request, flujo, telefono, datos, *, enviar=True):
+    referencia = sms.emitir_codigo(telefono) if enviar else ''
+    request.session[_SESION_SMS] = {
+        'flujo': flujo, 'telefono': telefono, 'datos': datos, 'referencia': referencia,
+    }
+
+
+@never_cache
+@require_http_methods(['GET', 'POST'])
+@sensitive_post_parameters('codigo')
 def verificar_codigo(request):
-    return redirect('acceso')
+    pendiente = request.session.get(_SESION_SMS)
+    if not pendiente:
+        return redirect('login_cliente')
+    flujo, telefono, datos, referencia = (
+        pendiente['flujo'], pendiente['telefono'], pendiente['datos'], pendiente['referencia'],
+    )
+    if flujo == 'telefono':
+        if not es_cliente(request.user) or request.user.pk != datos['usuario']:
+            request.session.pop(_SESION_SMS, None)
+            return redirect('login_cliente')
+    elif request.user.is_authenticated:
+        request.session.pop(_SESION_SMS, None)
+        return redirect('acceso')
+
+    form = CodigoClienteForm()
+    if request.method == 'POST' and request.POST.get('accion') == 'reenviar':
+        try:
+            _iniciar_codigo_cliente(request, flujo, telefono, datos, enviar=bool(referencia))
+        except sms.ErrorSMS as error:
+            messages.error(request, str(error))
+        else:
+            messages.info(request, 'Si el número puede recibir el código, te llegará un nuevo SMS.')
+        return redirect('verificar_codigo')
+    if request.method == 'POST':
+        form = CodigoClienteForm(request.POST)
+        if form.is_valid() and sms.consumir_codigo(telefono, referencia, form.cleaned_data['codigo']):
+            request.session.pop(_SESION_SMS, None)
+            if flujo == 'reserva':
+                reserva_form = ReservaClienteForm(datos)
+                if reserva_form.is_valid():
+                    return _guardar_cita_cliente(request, reserva_form)
+                return render(request, 'agendar_cita_cliente.html', {'form': reserva_form})
+            if flujo == 'telefono':
+                return _confirmar_cambio_telefono(request, datos)
+            cliente = _cliente_para_sms(telefono)
+            if cliente and cliente.pk == datos['cliente'] and cliente.usuario_id == datos['usuario']:
+                login(request, cliente.usuario, backend='django.contrib.auth.backends.ModelBackend')
+                request.session.set_expiry(settings.SESSION_COOKIE_AGE if datos.get('recordar_sesion') else 0)
+                return redirect(datos['next'] or 'ver_citas_cliente')
+            messages.error(request, 'Vuelve a ingresar tu celular para solicitar otro código.')
+            return redirect('login_cliente')
+        if form.is_valid():
+            form.add_error('codigo', 'El código es incorrecto, venció o alcanzaste el límite de intentos.')
+
+    titulo, volver = {
+        'login': ('Ingresa el código SMS', 'login_cliente'),
+        'reserva': ('Verifica tu celular para reservar', 'agendar_cita'),
+        'telefono': ('Verifica tu nuevo celular', 'mi_cuenta'),
+    }[flujo]
+    return render(request, 'verificar_codigo_cliente.html', {
+        'form': form,
+        'titulo_sms': titulo,
+        'volver_sms': reverse(volver),
+        'ayuda_sms': 'Si el número está asociado a una cuenta, llegará un SMS al celular terminado en'
+        if flujo == 'login' else 'Enviamos un SMS al celular terminado en',
+        'ultimos_digitos': telefono[-4:],
+    })
 
 @require_POST
 def logout_view(request):
     logout(request)
     return redirect('home')
 
+@never_cache
+@require_http_methods(['GET', 'POST'])
 def login_cliente(request):
     destino = _destino_login(request)
-    if request.user.is_authenticated and request.user.is_staff:
+    if es_personal(request.user):
         return redirect('agendar_cita_admin')
     if es_cliente(request.user):
-        return redirect(destino or 'agendar_cita')
+        return redirect(destino or 'ver_citas_cliente')
 
     if request.method == 'POST':
         form = AutenticacionClienteForm(request.POST)
         if form.is_valid():
-            nombre = form.cleaned_data['nombre'].strip()
-            password = form.cleaned_data['password']
-            clientes = Cliente.objects.select_related('usuario').filter(
-                nombre_c__iexact=nombre,
-                usuario__isnull=False,
-            ).order_by('id_cliente')
-            if not clientes:
-                identificador = sha256(nombre.casefold().encode('utf-8')).hexdigest()
-                user_login_failed.send(
-                    sender=__name__,
-                    credentials={'username': f'cliente-sin-acceso:{identificador}'},
-                    request=request,
-                )
-            user = None
-            for cliente in clientes:
-                clave = password
-                try:
-                    if normalizar_telefono_chileno(password) == normalizar_telefono_chileno(cliente.telefono):
-                        clave = cliente.telefono
-                except ValidationError:
-                    pass
-                user = authenticate(
-                    request,
-                    username=cliente.usuario.get_username(),
-                    password=clave,
-                )
-                if user is not None and not user.is_staff:
-                    break
-                user = None
-            if user is not None:
-                login(request, user)
-                messages.success(request, 'Sesión iniciada correctamente.')
-                return redirect(destino or 'agendar_cita')
-            messages.error(request, 'Nombre o contraseña incorrectos.')
+            telefono = form.cleaned_data['telefono']
+            cliente = _cliente_para_sms(telefono)
+            datos = {
+                'next': destino, 'cliente': cliente.pk if cliente else None,
+                'usuario': cliente.usuario_id if cliente else None,
+                'recordar_sesion': form.cleaned_data['recordar_sesion'],
+            }
+            try:
+                _iniciar_codigo_cliente(request, 'login', telefono, datos, enviar=cliente is not None)
+            except sms.ErrorSMS as error:
+                form.add_error(None, str(error))
+            else:
+                return redirect('verificar_codigo')
     else:
         form = AutenticacionClienteForm()
     return render(request, 'login_cliente.html', {'form': form, 'next': destino})
@@ -1711,30 +1759,49 @@ def registro_cliente(request):
 def mi_cuenta(request):
     cliente = get_object_or_404(Cliente, usuario=request.user)
     if request.method == 'POST':
-        telefono_anterior = cliente.telefono
         form = ClienteUpdateForm(request.POST, instance=cliente)
         if form.is_valid():
-            with transaction.atomic():
-                cliente_actualizado = form.guardar_contacto()
-                if cliente_actualizado is None:
-                    return render(request, 'mi_cuenta.html', {'form': form, 'cliente': cliente})
-                telefono_nuevo = cliente_actualizado.telefono
-                cambio_telefono = telefono_nuevo != telefono_anterior
-                if cambio_telefono:
-                    cliente.usuario.set_password(telefono_nuevo)
-                    cliente.usuario.save(update_fields=['password'])
-            if cambio_telefono:
-                update_session_auth_hash(request, cliente.usuario)
-                messages.success(
-                    request,
-                    'Datos actualizados correctamente. Tu teléfono y contraseña de acceso se han actualizado.',
-                )
+            telefono = form.cleaned_data['telefono']
+            if telefono[1:] != cliente.telefono_identidad:
+                datos = {
+                    'usuario': request.user.pk, 'identidad_anterior': cliente.telefono_identidad,
+                    'contacto': form.cleaned_data,
+                }
+                try:
+                    _iniciar_codigo_cliente(request, 'telefono', telefono, datos)
+                except sms.ErrorSMS as error:
+                    form.add_error(None, str(error))
+                else:
+                    return redirect('verificar_codigo')
             else:
-                messages.success(request, 'Datos actualizados correctamente.')
-            return redirect('mi_cuenta')
+                with transaction.atomic():
+                    vigente = get_object_or_404(Cliente.objects.select_for_update(), pk=cliente.pk, usuario=request.user)
+                    if vigente.telefono_identidad != cliente.telefono_identidad:
+                        messages.error(request, 'Tu celular cambió. Revisa tus datos e intenta de nuevo.')
+                        return redirect('mi_cuenta')
+                    if form.guardar_contacto() is not None:
+                        messages.success(request, 'Datos actualizados correctamente.')
+                        return redirect('mi_cuenta')
     else:
         form = ClienteUpdateForm(instance=cliente)
     return render(request, 'mi_cuenta.html', {'form': form, 'cliente': cliente})
+
+
+def _confirmar_cambio_telefono(request, datos):
+    with transaction.atomic():
+        cliente = get_object_or_404(Cliente.objects.select_for_update(), usuario=request.user)
+        if cliente.telefono_identidad != datos['identidad_anterior']:
+            messages.error(request, 'Tu celular cambió. Revisa tus datos e intenta de nuevo.')
+            return redirect('mi_cuenta')
+        form = ClienteUpdateForm(datos['contacto'], instance=cliente)
+        if not form.is_valid() or form.guardar_contacto() is None:
+            return render(request, 'mi_cuenta.html', {'form': form, 'cliente': cliente})
+        usuario = cliente.usuario
+        usuario.set_unusable_password()
+        usuario.save(update_fields=['password'])
+    update_session_auth_hash(request, usuario)
+    messages.success(request, 'Tu nuevo celular quedó verificado y tus datos se actualizaron.')
+    return redirect('mi_cuenta')
 
 @never_cache
 @user_passes_test(es_cliente, login_url='login_cliente')

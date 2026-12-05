@@ -190,6 +190,22 @@
     gap: 16px;
 }
 
+.auth-recordar {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--dark);
+    font: 600 0.87rem/1.4 "Segoe UI", sans-serif;
+    cursor: pointer;
+}
+
+.auth-recordar input {
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+    accent-color: var(--button);
+}
+
 .auth-field {
     display: grid;
     min-width: 0;

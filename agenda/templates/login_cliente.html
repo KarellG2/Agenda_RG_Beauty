@@ -3,7 +3,19 @@
 {% block title %}Acceso de cliente | RG Beauty{% endblock %}
 {% block login_titulo %}Acceso de cliente{% endblock %}
 {% block login_url %}{% url 'login_cliente' %}{% endblock %}
-{% block login_usuario %}Nombre{% endblock %}
+{% block login_campos %}
+<div class="auth-field">
+    {{ form.telefono.label_tag }}
+    {{ form.telefono }}
+    <small class="auth-ayuda">Te enviaremos un código de 6 dígitos por SMS.</small>
+    {{ form.telefono.errors }}
+</div>
+<label class="auth-recordar">
+    {{ form.recordar_sesion }}
+    <span>{{ form.recordar_sesion.label }}</span>
+</label>
+{% endblock %}
+{% block login_boton %}Enviarme un código{% endblock %}
 
 {% block login_alternativa %}
 ¿Aún no tienes cuenta? <a href="{% url 'agendar_cita' %}">Agenda una cita y se creará automáticamente.</a>

@@ -91,7 +91,6 @@ class Command(BaseCommand):
         cliente_acceso.usuario = get_user_model().objects.create_user(
             username=f'cliente_demo_{uuid4().hex}',
             email=cliente_acceso.correo,
-            password=cliente_acceso.telefono,
         )
         cliente_acceso.save(update_fields=['usuario'])
 

@@ -37,7 +37,10 @@ def escribir_respaldo(archivo, *, admitir_agenda_anterior=False):
         if connection.vendor == 'postgresql':
             with connection.cursor() as cursor:
                 cursor.execute(aislamiento)
-        excluir = ['auth.permission', 'agenda.programacionrespaldo', 'agenda.respaldoprogramado']
+        excluir = [
+            'auth.permission', 'agenda.programacionrespaldo', 'agenda.respaldoprogramado',
+            'agenda.codigoclientesms', 'agenda.limitediariosms',
+        ]
         if admitir_agenda_anterior:
             tablas = set(connection.introspection.table_names())
             migraciones = MigrationRecorder(connection).migration_qs.filter(app='agenda')

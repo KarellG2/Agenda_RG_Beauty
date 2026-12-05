@@ -21,11 +21,13 @@ from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from . import sms
 from .forms import PersonalForm, ReservaClienteForm
 from .models import (
     BloqueoAgenda,
     Cliente,
     CategoriaServicio,
+    CodigoClienteSMS,
     ConfiguracionAbono,
     DiaAgenda,
     Etiqueta,
@@ -953,6 +955,7 @@ class ServicioAdminTests(TestCase):
         )
 
 
+@override_settings(TEXTBEE_API_KEY='textbee-pruebas')
 class ClienteReservaTests(TestCase):
     def setUp(self):
         user = get_user_model().objects.create_user(
@@ -1014,31 +1017,30 @@ class ClienteReservaTests(TestCase):
         self.assertEqual(response.context['q'], '')
         self.assertContains(response, 'value=""')
 
-    def test_cuenta_cliente_puede_cambiar_telefono_y_actualizar_contrasena(self):
+    @patch('agenda.sms.randbelow', return_value=482731)
+    @patch('agenda.sms._enviar_textbee')
+    def test_cuenta_cliente_verifica_el_nuevo_telefono_antes_de_cambiarlo(self, enviar, generador):
         response = self.client.post(reverse('mi_cuenta'), {
             'nombre_c': 'Cliente de reserva',
             'telefono': '+56999998888',
             'correo': 'cliente@example.com',
         })
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.url, reverse('mi_cuenta'))
+        verificar = reverse('verificar_codigo')
+        self.assertRedirects(response, verificar)
+        enviar.assert_called_once_with('+56999998888', '482731')
+        self.cliente.refresh_from_db()
+        self.assertEqual(self.cliente.telefono, '+56912345678')
+        self.assertContains(self.client.post(verificar, {'codigo': '000000'}), 'El código es incorrecto')
+        response_cuenta = self.client.post(verificar, {'codigo': '482731'}, follow=True)
+        self.assertRedirects(response_cuenta, reverse('mi_cuenta'))
         self.cliente.refresh_from_db()
         self.assertEqual(self.cliente.telefono, '+56999998888')
-        self.assertTrue(self.cliente.usuario.check_password('+56999998888'))
-        response_cuenta = self.client.get(reverse('mi_cuenta'))
+        self.assertFalse(self.cliente.usuario.has_usable_password())
         self.assertContains(
             response_cuenta,
-            'Tu teléfono y contraseña de acceso se han actualizado.',
+            'Tu nuevo celular quedó verificado',
         )
-
-        self.client.logout()
-        login_response = self.client.post(reverse('login_cliente'), {
-            'nombre': 'Cliente de reserva',
-            'password': '+56999998888',
-        })
-
-        self.assertRedirects(login_response, reverse('agendar_cita'))
 
     def test_mi_cuenta_requiere_sesion_de_cliente(self):
         self.client.logout()
@@ -1095,7 +1097,7 @@ class ClienteReservaTests(TestCase):
         self.assertRedirects(response, reverse('clientes_admin'))
         self.cliente.refresh_from_db()
         self.assertEqual(self.cliente.telefono, '+56944445555')
-        self.assertTrue(self.cliente.usuario.check_password('+56944445555'))
+        self.assertFalse(self.cliente.usuario.has_usable_password())
 
     def test_cliente_puede_eliminar_cuenta_con_citas_canceladas(self):
         usuario_id = self.cliente.usuario_id
@@ -1139,7 +1141,9 @@ class ClienteReservaTests(TestCase):
                 self.assertContains(response, 'Cancela tus reservas pendientes o confirmadas')
                 self.assertTrue(get_user_model().objects.filter(pk=self.cliente.usuario_id).exists())
 
-    def test_cliente_sin_cuenta_se_crea_automaticamente_al_reservar(self):
+    @patch('agenda.sms.randbelow', return_value=482731)
+    @patch('agenda.sms._enviar_textbee')
+    def test_cliente_sin_cuenta_se_crea_automaticamente_al_reservar(self, enviar, generador):
         self.client.logout()
         response = self.client.post(reverse('agendar_cita'), {
             'profesional': self.asignacion.id_personal_id,
@@ -1151,6 +1155,10 @@ class ClienteReservaTests(TestCase):
             'hora': '10:00',
         })
 
+        self.assertRedirects(response, reverse('verificar_codigo'))
+        self.assertFalse(Cliente.objects.filter(correo='generado@example.com').exists())
+        enviar.assert_called_once_with('+56987654321', '482731')
+        response = self.client.post(reverse('verificar_codigo'), {'codigo': '482731'})
         cliente = Cliente.objects.get(correo='generado@example.com')
         reserva = Reserva.objects.get(id_cliente=cliente)
         self.assertRedirects(response, reverse('ver_citas_cliente'))
@@ -1845,7 +1853,10 @@ class ReservaConcurrenciaTests(TransactionTestCase):
     def test_rechaza_dos_reservas_simultaneas_con_traslape(self):
         self.comprobar_competencia_por_horario(('10:00', '11:00'))
 
-    def comprobar_competencia_por_horario(self, horarios):
+    @override_settings(TEXTBEE_API_KEY='textbee-pruebas')
+    @patch('agenda.sms.randbelow', return_value=482731)
+    @patch('agenda.sms._enviar_textbee')
+    def comprobar_competencia_por_horario(self, horarios, enviar, generador):
         personal = Personal.objects.create(
             nombre='Profesional de prueba', credenciales='', años_experiencia=1,
             id_rol=Rol.objects.create(nombre_rol='Rol de prueba', descripcion=''),
@@ -1870,21 +1881,29 @@ class ReservaConcurrenciaTests(TransactionTestCase):
             barrera.wait()
             return valido
 
-        def reservar(indice):
+        def iniciar_reserva(indice):
+            navegador = Client()
+            respuesta = navegador.post(reverse('agendar_cita'), {
+                **datos,
+                'hora': horarios[indice - 1],
+                'nombre_cliente': f'Cliente de prueba {indice}',
+                'telefono_cliente': f'+56 9 1234 567{indice}',
+                'correo_cliente': f'cliente{indice}@example.invalid',
+            })
+            self.assertRedirects(respuesta, reverse('verificar_codigo'))
+            return navegador
+
+        navegadores = [iniciar_reserva(indice) for indice in (1, 2)]
+
+        def reservar(navegador):
             try:
-                return Client().post(reverse('agendar_cita'), {
-                    **datos,
-                    'hora': horarios[indice - 1],
-                    'nombre_cliente': f'Cliente de prueba {indice}',
-                    'telefono_cliente': f'+56 9 1234 567{indice}',
-                    'correo_cliente': f'cliente{indice}@example.invalid',
-                })
+                return navegador.post(reverse('verificar_codigo'), {'codigo': '482731'})
             finally:
                 connections.close_all()
 
         with patch.object(ReservaClienteForm, 'is_valid', validar_en_paralelo):
             with ThreadPoolExecutor(max_workers=2) as hilos:
-                respuestas = list(hilos.map(reservar, (1, 2), timeout=20))
+                respuestas = list(hilos.map(reservar, navegadores, timeout=20))
         self.assertCountEqual([respuesta.status_code for respuesta in respuestas], [200, 302])
         rechazada = next(respuesta for respuesta in respuestas if respuesta.status_code == 200)
         self.assertContains(rechazada, 'Ese profesional ya tiene una cita en ese horario.')
@@ -2668,8 +2687,11 @@ class AdminLoginRedirectTests(TestCase):
         self.assertIn('Cerrar sesión', header)
 
 
+@override_settings(TEXTBEE_API_KEY='textbee-pruebas')
 class ClienteAccountTests(TestCase):
     def setUp(self):
+        self.enviar_sms = self.enterContext(patch('agenda.sms._enviar_textbee'))
+        self.generador_sms = self.enterContext(patch('agenda.sms.randbelow', return_value=482731))
         rol = Rol.objects.create(nombre_rol='Estilista', descripcion='')
         personal = Personal.objects.create(
             nombre='Profesional',
@@ -2703,29 +2725,66 @@ class ClienteAccountTests(TestCase):
 
     def test_reserva_crea_cuenta_cliente_y_deja_sesion_iniciada(self):
         response = self.reservar(telefono_cliente='56 9 1234 5678')
-
+        self.assertRedirects(response, reverse('verificar_codigo'))
+        self.assertFalse(Cliente.objects.exists())
+        self.assertFalse(Reserva.objects.exists())
+        self.assertNotIn('_auth_user_id', self.client.session)
+        response = self.client.post(reverse('verificar_codigo'), {'codigo': '482731'})
         cliente = Cliente.objects.get(correo='cliente@example.com')
         user = cliente.usuario
         self.assertRedirects(response, reverse('ver_citas_cliente'))
         self.assertEqual(cliente.telefono, '+56912345678')
-        self.assertTrue(user.check_password('+56912345678'))
+        self.assertFalse(user.has_usable_password())
         self.assertEqual(
             str(self.client.session['_auth_user_id']),
             str(user.pk),
         )
+        self.assertTrue(self.client.session.get_expire_at_browser_close())
         self.assertEqual(Reserva.objects.get().id_cliente, cliente)
 
-    def test_cliente_puede_iniciar_sesion_con_nombre_y_telefono_como_clave(self):
-        self.reservar()
-        self.client.logout()
+    def crear_cuenta(self, telefono='+56912345678', username='cliente-acceso', nombre='Cliente de prueba'):
+        return Cliente.objects.create(
+            nombre_c=nombre, telefono=telefono, correo=f'{username}@example.invalid',
+            usuario=get_user_model().objects.create_user(username=username, password=telefono),
+        )
 
+    def test_cliente_puede_iniciar_sesion_con_celular_y_codigo(self):
+        cliente = self.crear_cuenta(telefono='56 9 1234 5678')
         response = self.client.post(reverse('login_cliente'), {
-            'nombre': 'Cliente de prueba',
-            'password': '+56 9 1234 5678',
+            'telefono': '+56 9 1234 5678',
         })
+        self.assertRedirects(response, reverse('verificar_codigo'))
+        self.assertNotIn('_auth_user_id', self.client.session)
+        self.enviar_sms.assert_called_once_with('+56912345678', '482731')
+        respuesta = self.client.post(reverse('verificar_codigo'), {'codigo': '482731'})
+        self.assertRedirects(respuesta, reverse('ver_citas_cliente'))
+        self.assertEqual(str(self.client.session['_auth_user_id']), str(cliente.usuario_id))
+        self.assertTrue(self.client.session.get_expire_at_browser_close())
+        self.assertEqual(respuesta.cookies['sessionid']['max-age'], '')
+        self.assertEqual(respuesta.cookies['sessionid']['expires'], '')
 
-        self.assertRedirects(response, reverse('agendar_cita'))
-        self.assertTrue(self.client.session.get('_auth_user_id'))
+    @override_settings(SESSION_COOKIE_AGE=86400, SESSION_EXPIRE_AT_BROWSER_CLOSE=True)
+    def test_recordar_sesion_persiste_despues_de_verificar_y_se_cierra_al_salir(self):
+        cliente = self.crear_cuenta()
+        iniciar = reverse('login_cliente')
+        verificar = reverse('verificar_codigo')
+        self.assertContains(self.client.get(iniciar), 'Mantener mi sesión iniciada')
+        self.assertRedirects(
+            self.client.post(iniciar, {'telefono': cliente.telefono, 'recordar_sesion': 'on'}),
+            verificar,
+        )
+        self.assertNotIn('_auth_user_id', self.client.session)
+        respuesta = self.client.post(verificar, {'codigo': '482731'})
+        self.assertRedirects(respuesta, reverse('ver_citas_cliente'))
+        self.assertFalse(self.client.session.get_expire_at_browser_close())
+        self.assertEqual(respuesta.cookies['sessionid']['max-age'], 86400)
+        self.assertTrue(respuesta.cookies['sessionid']['expires'])
+
+        reabierto = Client()
+        reabierto.cookies['sessionid'] = respuesta.cookies['sessionid'].value
+        self.assertEqual(reabierto.get(reverse('ver_citas_cliente')).status_code, 200)
+        self.assertRedirects(self.client.post(reverse('logout')), reverse('home'))
+        self.assertRedirects(reabierto.get(reverse('ver_citas_cliente')), f'{iniciar}?next={reverse("ver_citas_cliente")}')
 
     def test_reserva_rechaza_telefonos_sin_prefijo_chileno_o_con_digitos_faltantes(self):
         for telefono in ('+54 9 1234 5678', '+56 9 1234 567', '+56 2 1234 5678'):
@@ -2781,29 +2840,18 @@ class ClienteAccountTests(TestCase):
                     Cliente.objects.create(nombre_c='Duplicado', telefono=telefono, correo=correo)
         self.assertEqual(Cliente.objects.count(), 1)
 
-    def test_login_con_nombre_repetido_valida_el_telefono_de_la_cuenta(self):
-        self.reservar()
-        self.client.logout()
-        usuario = get_user_model().objects.create_user(
-            username='cliente-duplicado',
-            password='223344',
+    def test_login_con_nombre_repetido_usa_el_telefono_de_la_cuenta(self):
+        self.crear_cuenta()
+        cliente = self.crear_cuenta(telefono='+56987654321', username='cliente-duplicado')
+        self.assertRedirects(
+            self.client.post(reverse('login_cliente'), {'telefono': cliente.telefono}),
+            reverse('verificar_codigo'),
         )
-        Cliente.objects.create(
-            nombre_c='Cliente de prueba',
-            telefono='223344',
-            correo='duplicado@example.com',
-            usuario=usuario,
-        )
-
-        response = self.client.post(reverse('login_cliente'), {
-            'nombre': 'Cliente de prueba',
-            'password': '223344',
-        })
-
-        self.assertRedirects(response, reverse('agendar_cita'))
+        response = self.client.post(reverse('verificar_codigo'), {'codigo': '482731'})
+        self.assertRedirects(response, reverse('ver_citas_cliente'))
         self.assertEqual(
             str(self.client.session['_auth_user_id']),
-            str(usuario.pk),
+            str(cliente.usuario_id),
         )
 
     def test_reserva_publica_no_se_apropia_de_perfil_sin_usuario(self):
@@ -2825,63 +2873,139 @@ class ClienteAccountTests(TestCase):
         self.assertNotIn('_auth_user_id', self.client.session)
 
     def test_login_cliente_muestra_errores_en_espanol(self):
-        response = self.client.post(reverse('login_cliente'), {
-            'nombre': '',
-            'password': '',
-        })
+        response = self.client.post(reverse('login_cliente'), {'telefono': ''})
+        self.assertContains(response, 'Ingresa tu celular.')
 
-        self.assertContains(response, 'Ingresa tu nombre.')
-        self.assertContains(response, 'Ingresa tu teléfono como contraseña.')
-
-    def test_login_cliente_rechaza_contrasena_incorrecta(self):
-        self.reservar()
-        self.client.logout()
-
+    def test_login_cliente_rechaza_la_antigua_contrasena(self):
+        self.crear_cuenta()
         response = self.client.post(reverse('login_cliente'), {
             'nombre': 'Cliente de prueba',
-            'password': 'incorrecta',
+            'password': '+56912345678',
         })
+        self.assertContains(response, 'Ingresa tu celular.')
+        self.assertNotIn('_auth_user_id', self.client.session)
+        self.enviar_sms.assert_not_called()
 
-        self.assertContains(response, 'Nombre o contraseña incorrectos.')
-
-    def test_login_cliente_bloquea_intentos_sin_usuario_vinculado(self):
+    def test_login_cliente_no_envia_codigos_a_numeros_sin_acceso(self):
         ficha = Cliente.objects.create(
             nombre_c='Ficha sin acceso',
             telefono='+56900001428',
             correo='ficha-sin-acceso@example.invalid',
         )
         url = reverse('login_cliente')
-        for nombre in (ficha.nombre_c, 'Nombre sin ficha'):
-            with self.subTest(nombre=nombre):
-                for _ in range(4):
-                    respuesta = self.client.post(url, {'nombre': nombre, 'password': 'incorrecta'})
-                    self.assertContains(respuesta, 'Nombre o contraseña incorrectos.')
-
-                respuesta = self.client.post(url, {
-                    'nombre': nombre.upper(), 'password': ficha.telefono,
-                })
-                self.assertEqual(respuesta.status_code, 429)
+        verificar = reverse('verificar_codigo')
+        for telefono in (ficha.telefono, '+56900001420'):
+            with self.subTest(telefono=telefono):
+                self.assertRedirects(self.client.post(url, {'telefono': telefono}), verificar)
+                respuesta = self.client.post(verificar, {'codigo': '482731'})
+                self.assertContains(respuesta, 'El código es incorrecto')
                 self.assertNotIn('_auth_user_id', self.client.session)
+        self.enviar_sms.assert_not_called()
         ficha.refresh_from_db()
         self.assertIsNone(ficha.usuario_id)
 
+    def test_codigo_solo_funciona_en_la_sesion_que_lo_solicito_y_una_vez(self):
+        cliente = self.crear_cuenta()
+        iniciar = reverse('login_cliente')
+        verificar = reverse('verificar_codigo')
+        self.assertRedirects(self.client.post(iniciar, {'telefono': cliente.telefono}), verificar)
+        cookie = self.client.cookies['sessionid'].value
+        self.assertRedirects(Client().post(verificar, {'codigo': '482731'}), iniciar)
+        otro_navegador = Client()
+        otro_navegador.cookies['sessionid'] = cookie
+        self.assertRedirects(
+            self.client.post(verificar, {'codigo': '482731'}), reverse('ver_citas_cliente'),
+        )
+        self.assertRedirects(otro_navegador.post(verificar, {'codigo': '482731'}), iniciar)
+        self.assertNotIn('_auth_user_id', otro_navegador.session)
+
+    def test_codigo_vence_y_el_reenvio_invalida_el_codigo_anterior(self):
+        cliente = self.crear_cuenta()
+        iniciar = reverse('login_cliente')
+        verificar = reverse('verificar_codigo')
+        self.assertRedirects(self.client.post(iniciar, {'telefono': cliente.telefono}), verificar)
+        self.assertContains(self.client.post(verificar, {'accion': 'reenviar'}, follow=True), 'Espera un minuto')
+        self.enviar_sms.assert_called_once()
+
+        self.generador_sms.return_value = 234567
+        ahora = timezone.now()
+        with patch('agenda.sms.timezone.now', return_value=ahora + timedelta(minutes=2, seconds=1)):
+            self.assertRedirects(self.client.post(verificar, {'accion': 'reenviar'}), verificar)
+            self.assertContains(self.client.post(verificar, {'codigo': '482731'}), 'El código es incorrecto')
+        with patch('agenda.sms.timezone.now', return_value=ahora + timedelta(minutes=8)):
+            self.assertContains(self.client.post(verificar, {'codigo': '234567'}), 'El código es incorrecto')
+        self.assertNotIn('_auth_user_id', self.client.session)
+        self.assertEqual(self.enviar_sms.call_count, 2)
+
+    def test_cinco_intentos_invalidos_bloquean_el_codigo(self):
+        cliente = self.crear_cuenta()
+        verificar = reverse('verificar_codigo')
+        self.assertRedirects(
+            self.client.post(reverse('login_cliente'), {'telefono': cliente.telefono}), verificar,
+        )
+        for codigo in ('000000', '000001', '000002', '000003', '000004', '482731'):
+            self.assertContains(self.client.post(verificar, {'codigo': codigo}), 'El código es incorrecto')
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_login_sms_maneja_fallo_de_envio_y_preserva_la_sesion(self):
+        cliente = self.crear_cuenta()
+        self.enviar_sms.side_effect = sms.ErrorSMS(sms.ERROR_ENVIO)
+        respuesta = self.client.post(reverse('login_cliente'), {'telefono': cliente.telefono})
+        self.assertContains(respuesta, sms.ERROR_ENVIO)
+        self.assertNotIn('_auth_user_id', self.client.session)
+        self.assertEqual(CodigoClienteSMS.objects.get().codigo_hash, '')
+
+    def test_login_sms_exige_csrf_y_rechaza_put(self):
+        navegador = Client(enforce_csrf_checks=True)
+        iniciar = reverse('login_cliente')
+        verificar = reverse('verificar_codigo')
+        cliente = self.crear_cuenta()
+        navegador.get(iniciar)
+        self.assertEqual(navegador.post(iniciar, {'telefono': cliente.telefono}).status_code, 403)
+        self.assertRedirects(navegador.post(iniciar, {
+            'telefono': cliente.telefono, 'csrfmiddlewaretoken': navegador.cookies['csrftoken'].value,
+        }), verificar)
+        self.assertEqual(navegador.put(
+            verificar, HTTP_X_CSRFTOKEN=navegador.cookies['csrftoken'].value,
+        ).status_code, 405)
+        self.assertEqual(navegador.post(verificar, {'codigo': '482731'}).status_code, 403)
+        self.assertRedirects(navegador.post(verificar, {
+            'codigo': '482731', 'csrfmiddlewaretoken': navegador.cookies['csrftoken'].value,
+        }), reverse('ver_citas_cliente'))
+
+    @override_settings(TEXTBEE_LIMITE_DIARIO=1)
+    def test_limite_diario_de_sms_se_comparte_entre_numeros(self):
+        primero = self.crear_cuenta()
+        segundo = self.crear_cuenta(telefono='+56987654321', username='segundo-cliente')
+        iniciar = reverse('login_cliente')
+        self.assertRedirects(self.client.post(iniciar, {'telefono': primero.telefono}), reverse('verificar_codigo'))
+        self.assertContains(Client().post(iniciar, {'telefono': segundo.telefono}), sms.ERROR_ENVIO)
+        self.enviar_sms.assert_called_once_with(primero.telefono, '482731')
+
     def test_login_retorna_al_enlace_privado_y_descarta_destinos_externos(self):
-        self.reservar()
-        self.client.logout()
+        cliente = self.crear_cuenta()
+        reserva = Reserva.objects.create(
+            id_cliente=cliente, id_personal=self.asignacion.id_personal,
+            id_personal_servicio=self.asignacion, fecha=timezone.localdate() + timedelta(days=1), hora='10:00',
+        )
         login_url = reverse('login_cliente')
-        pago_url = reverse('reserva_confirmar_cliente', args=[Reserva.objects.get().pk])
+        verificar = reverse('verificar_codigo')
+        pago_url = reverse('reserva_confirmar_cliente', args=[reserva.pk])
         response = self.client.get(pago_url, follow=True)
         self.assertContains(response, f'name="next" value="{pago_url}"')
 
-        datos = {'nombre': 'Cliente de prueba', 'password': '+56912345678'}
-        response = self.client.post(login_url, {**datos, 'next': pago_url})
+        datos = {'telefono': cliente.telefono}
+        self.assertRedirects(self.client.post(login_url, {**datos, 'next': pago_url}), verificar)
+        response = self.client.post(verificar, {'codigo': '482731'})
         self.assertRedirects(response, pago_url)
         self.client.logout()
-        response = self.client.post(login_url, {**datos, 'next': '//example.com'})
-        self.assertRedirects(response, reverse('agendar_cita'))
+        CodigoClienteSMS.objects.all().update(ultimo_envio=timezone.now() - timedelta(minutes=1))
+        self.assertRedirects(self.client.post(login_url, {**datos, 'next': '//example.com'}), verificar)
+        response = self.client.post(verificar, {'codigo': '482731'})
+        self.assertRedirects(response, reverse('ver_citas_cliente'))
 
     def test_cerrar_sesion_solo_por_post(self):
-        self.reservar()
+        self.client.force_login(self.crear_cuenta().usuario)
         logout_url = reverse('logout')
         self.assertEqual(self.client.get(logout_url).status_code, 405)
         self.assertIn('_auth_user_id', self.client.session)
@@ -2895,8 +3019,10 @@ class ClienteAccountTests(TestCase):
         self.assertFalse(Cliente.objects.exists())
 
     def test_landing_cliente_muestra_saludo_y_solo_requiere_sesion_cliente(self):
-        response_reserva = self.reservar()
-        self.assertRedirects(response_reserva, reverse('ver_citas_cliente'))
+        self.assertRedirects(self.reservar(), reverse('verificar_codigo'))
+        self.assertRedirects(
+            self.client.post(reverse('verificar_codigo'), {'codigo': '482731'}), reverse('ver_citas_cliente'),
+        )
 
         response = self.client.get(reverse('landing_cliente'))
 
@@ -2911,9 +3037,9 @@ class ClienteAccountTests(TestCase):
     def test_inicio_cliente_muestra_solo_citas_futuras_activas(self):
         hoy = timezone.localdate()
         manana = hoy + timedelta(days=1)
+        self.assertRedirects(self.reservar(fecha=manana.isoformat()), reverse('verificar_codigo'))
         self.assertRedirects(
-            self.reservar(fecha=manana.isoformat()),
-            reverse('ver_citas_cliente'),
+            self.client.post(reverse('verificar_codigo'), {'codigo': '482731'}), reverse('ver_citas_cliente'),
         )
         proxima = Reserva.objects.get()
         reservas = {
@@ -2941,6 +3067,34 @@ class ClienteAccountTests(TestCase):
             response,
             f'{reverse("login_cliente")}?next={reverse("landing_cliente")}',
         )
+
+
+@override_settings(TEXTBEE_API_KEY='api-key-de-prueba', TEXTBEE_DEVICE_ID='dispositivo-de-prueba')
+class TextBeeTests(TestCase):
+    @patch('agenda.sms.HTTPSConnection')
+    def test_envio_usa_api_key_y_formato_de_textbee(self, transporte):
+        conexion = transporte.return_value
+        conexion.getresponse.return_value.status = 200
+        conexion.getresponse.return_value.read.return_value = b'{"data":{"success":true,"smsBatchId":"prueba"}}'
+        sms._enviar_textbee('+56912345678', '012345')
+        transporte.assert_called_once_with('api.textbee.dev', timeout=6)
+        metodo, ruta, cuerpo, cabeceras = conexion.request.call_args.args
+        self.assertEqual((metodo, ruta), ('POST', '/api/v1/gateway/send-sms'))
+        self.assertEqual(cabeceras['x-api-key'], 'api-key-de-prueba')
+        datos = json.loads(cuerpo)
+        self.assertEqual(datos['recipients'], ['+56912345678'])
+        self.assertEqual(datos['deviceId'], 'dispositivo-de-prueba')
+        self.assertIn('012345', datos['message'])
+        conexion.close.assert_called_once()
+
+    @patch('agenda.sms.HTTPSConnection')
+    def test_respuesta_rechazada_no_se_considera_enviada(self, transporte):
+        conexion = transporte.return_value
+        conexion.getresponse.return_value.status = 200
+        conexion.getresponse.return_value.read.return_value = b'{"data":{"success":false}}'
+        with self.assertRaises(sms.ErrorSMS):
+            sms._enviar_textbee('+56912345678', '012345')
+        conexion.close.assert_called_once()
 
 
 class PasswordRequirementsTests(TestCase):

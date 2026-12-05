@@ -742,24 +742,32 @@ class AutenticacionForm(forms.Form):
 
 
 class AutenticacionClienteForm(forms.Form):
-    nombre = forms.CharField(
-        max_length=100,
-        label='Nombre',
+    telefono = forms.CharField(
+        max_length=20,
+        label='Celular',
+        error_messages={'required': 'Ingresa tu celular.'},
+        widget=TelefonoChilenoInput('form-control'),
+    )
+    recordar_sesion = forms.BooleanField(label='Mantener mi sesión iniciada', required=False)
+
+    def clean_telefono(self):
+        return normalizar_telefono_chileno(self.cleaned_data['telefono'])
+
+
+class CodigoClienteForm(forms.Form):
+    codigo = forms.RegexField(
+        regex=r'\A[0-9]{6}\Z',
+        max_length=6,
+        label='Código SMS',
         error_messages={
-            'required': 'Ingresa tu nombre.',
+            'required': 'Ingresa el código SMS.',
+            'invalid': 'Ingresa los 6 dígitos del código SMS.',
+            'max_length': 'Ingresa los 6 dígitos del código SMS.',
         },
         widget=forms.TextInput(attrs={
-            'autocomplete': 'name',
             'class': 'form-control',
-        }),
-    )
-    password = forms.CharField(
-        label='Contraseña (tu teléfono)',
-        help_text='Usa tu teléfono como contraseña.',
-        error_messages={'required': 'Ingresa tu teléfono como contraseña.'},
-        widget=forms.PasswordInput(attrs={
-            'autocomplete': 'current-password',
-            'class': 'form-control',
+            'inputmode': 'numeric',
+            'autocomplete': 'one-time-code',
         }),
     )
 
@@ -769,7 +777,7 @@ class ClienteUpdateForm(forms.ModelForm):
         fields = ['nombre_c', 'telefono', 'correo']
         labels = {
             'nombre_c': 'Nombre',
-            'telefono': 'Teléfono (también será tu contraseña)',
+            'telefono': 'Celular',
             'correo': 'Correo electrónico',
         }
         widgets = {

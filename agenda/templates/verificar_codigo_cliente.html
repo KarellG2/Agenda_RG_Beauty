@@ -1,0 +1,20 @@
+{% extends "forms/login_base.html" %}
+
+{% block title %}Verificar código SMS | RG Beauty{% endblock %}
+{% block login_titulo %}{{ titulo_sms }}{% endblock %}
+{% block login_url %}{% url 'verificar_codigo' %}{% endblock %}
+{% block login_campos %}
+<div class="auth-field">
+    {{ form.codigo.label_tag }}
+    {{ form.codigo }}
+    <small class="auth-ayuda">{{ ayuda_sms }} •••• {{ ultimos_digitos }}. El código vence en 5 minutos.</small>
+    {{ form.codigo.errors }}
+</div>
+{% endblock %}
+{% block login_boton %}Verificar código{% endblock %}
+{% block login_acciones %}
+<button type="submit" name="accion" value="reenviar" class="btn-outline auth-submit" formnovalidate>Reenviar código</button>
+{% endblock %}
+{% block login_alternativa %}
+<a href="{{ volver_sms }}">Volver</a>
+{% endblock %}

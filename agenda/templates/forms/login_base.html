@@ -2,7 +2,7 @@
 {% load static %}
 
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'acceso.css' %}?v=4">
+<link rel="stylesheet" href="{% static 'acceso.css' %}?v=5">
 {% endblock %}
 
 {% block topbar %}{% endblock %}
@@ -26,6 +26,7 @@
                 {% if form.non_field_errors %}
                     <div class="auth-errors" role="alert">{{ form.non_field_errors }}</div>
                 {% endif %}
+                {% block login_campos %}
                 <div class="auth-field">
                     <label for="{{ form.nombre.id_for_label }}">{% block login_usuario %}{% endblock %}</label>
                     {{ form.nombre }}
@@ -39,7 +40,9 @@
                     {% endif %}
                     {{ form.password.errors }}
                 </div>
-                <button type="submit" class="primary-btn auth-submit">Iniciar sesión</button>
+                {% endblock %}
+                <button type="submit" class="primary-btn auth-submit">{% block login_boton %}Iniciar sesión{% endblock %}</button>
+                {% block login_acciones %}{% endblock %}
             </form>
             <p class="access-reserva">{% block login_alternativa %}{% endblock %}</p>
         </div>

@@ -38,7 +38,7 @@
                 {% include "includes/contacto_reserva.html" %}
             </div>
             <div class="reserva-form-actions">
-                <button type="submit" class="primary-btn">Confirmar reserva</button>
+                <button type="submit" class="primary-btn">{% if user.is_authenticated %}Confirmar reserva{% else %}Continuar a la verificación{% endif %}</button>
             </div>
         </form>
     </section>

@@ -131,6 +131,22 @@ class Cliente(models.Model):
 
 # TABLA ROL
 
+class CodigoClienteSMS(models.Model):
+    telefono_hash = models.CharField(max_length=64, primary_key=True)
+    referencia = models.UUIDField(null=True)
+    codigo_hash = models.CharField(max_length=64, blank=True)
+    vence_en = models.DateTimeField(null=True)
+    ultimo_envio = models.DateTimeField(null=True, db_index=True)
+    ventana = models.DateTimeField()
+    envios = models.PositiveSmallIntegerField(default=0)
+    intentos = models.PositiveSmallIntegerField(default=0)
+
+
+class LimiteDiarioSMS(models.Model):
+    fecha = models.DateField(primary_key=True)
+    envios = models.PositiveIntegerField(default=0)
+
+
 class Rol(models.Model):
     id_rol = models.AutoField(primary_key=True)
     nombre_rol = models.CharField(max_length=100)
