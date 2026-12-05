@@ -174,6 +174,7 @@ def ver_citas_cliente(request):
                 'servicios': servicios,
                 'servicio_id': servicio_id,
                 'q': q,
+                'pago_en_linea': mercado_pago.disponible(),
             })
 
 
@@ -225,7 +226,32 @@ def reserva_detalle(request, pk):
     return render(request, 'reserva_detalle.html', {
         'reserva': reserva,
         'vista_cliente': not es_personal(request.user),
+        'pago_en_linea': mercado_pago.disponible(),
     })
+
+
+def _pagar_saldo_cliente(request, reserva):
+    if reserva.id_abono_id:
+        reserva.id_abono = PagoAbono.objects.select_for_update().get(pk=reserva.id_abono_id)
+    if not reserva.puede_pagar_saldo:
+        messages.error(request, 'Esta cita ya no está disponible para ese pago.')
+        return redirect('pagar_cita_cliente')
+
+    abono = reserva.id_abono
+    if abono.simulado:
+        abono.saldo_pagado += reserva.saldo_restante
+        abono.save(update_fields=['saldo_pagado'])
+        messages.success(request, 'El saldo de tu cita quedó pagado.')
+        return redirect('ver_citas_cliente')
+
+    if not mercado_pago.disponible():
+        messages.error(request, 'El pago en línea del saldo no está disponible en este momento.')
+        return redirect('ver_citas_cliente')
+    try:
+        return redirect(mercado_pago.checkout_saldo(reserva))
+    except mercado_pago.MercadoPagoError:
+        messages.error(request, 'No se pudo abrir Mercado Pago. Inténtalo de nuevo.')
+        return redirect('reserva_confirmar_cliente', pk=reserva.pk)
 
 
 @never_cache
@@ -234,6 +260,7 @@ def reserva_detalle(request, pk):
 def pagar_cita_cliente(request, pk=None):
     cliente = _cliente_actual(request)
     citas_propias = Reserva.objects.filter(id_cliente=cliente)
+    pago_en_linea = mercado_pago.disponible()
     if request.method == 'POST':
         cita_id = request.POST.get('cita', '')
         modalidad = request.POST.get('modalidad')
@@ -250,16 +277,12 @@ def pagar_cita_cliente(request, pk=None):
             if not reserva.gestionable_por_cliente:
                 messages.error(request, 'Esta cita ya no está disponible para pagar.')
                 return redirect('pagar_cita_cliente')
-            if modalidad == 'saldo' and reserva.puede_pagar_saldo:
-                pago = reserva.id_abono
-                pago.saldo_pagado += reserva.saldo_restante
-                pago.save(update_fields=['saldo_pagado'])
-                messages.success(request, 'El saldo de tu cita quedó pagado.')
-                return redirect('ver_citas_cliente')
-            if modalidad == 'saldo' or reserva.id_abono_id:
+            if modalidad == 'saldo':
+                return _pagar_saldo_cliente(request, reserva)
+            if reserva.id_abono_id:
                 messages.error(request, 'Esta cita ya no está disponible para ese pago.')
                 return redirect('pagar_cita_cliente')
-            if reserva.enlace_mercado_pago and mercado_pago.disponible():
+            if reserva.enlace_mercado_pago and pago_en_linea:
                 return redirect(reserva.enlace_mercado_pago)
             reserva.fijar_condiciones_pago()
             porcentaje_mostrado = request.POST.get('porcentaje_abono')
@@ -268,7 +291,7 @@ def pagar_cita_cliente(request, pk=None):
                     messages.warning(request, 'El porcentaje de abono cambió. Revisa el nuevo monto antes de continuar.')
                     return redirect('reserva_confirmar_cliente', pk=reserva.pk)
             reserva.modalidad_pago = modalidad
-            if mercado_pago.disponible():
+            if pago_en_linea:
                 reserva.referencia_mercado_pago = uuid4()
                 try:
                     importe, enlace = mercado_pago.crear_checkout(reserva)
@@ -298,16 +321,19 @@ def pagar_cita_cliente(request, pk=None):
         return redirect('ver_citas_cliente')
 
     ahora = timezone.localtime()
+    abonos_con_pago_de_saldo = Q(id_abono__simulado=True)
+    if pago_en_linea:
+        abonos_con_pago_de_saldo |= Q(id_abono__pago_mercado_pago__isnull=False) & ~Q(id_abono__pago_mercado_pago='')
     citas = citas_propias.filter(
         Q(id_abono__isnull=True)
         | Q(
-            id_abono__simulado=True,
+            abonos_con_pago_de_saldo,
             modalidad_pago=Reserva.ModalidadPago.ABONO,
             precio_acordado__gt=F('id_abono__valor') + F('id_abono__saldo_pagado'),
         ),
     ).exclude(estado='cancelado').filter(
         Q(fecha__gt=ahora.date()) | Q(fecha=ahora.date(), hora__gt=ahora.time()),
-    ).select_related('id_abono', 'id_personal_servicio__id_servicio').order_by('fecha', 'hora', 'pk')
+    ).select_related('id_abono__checkout_saldo', 'id_personal_servicio__id_servicio').order_by('fecha', 'hora', 'pk')
     seleccion = str(pk) if pk is not None else request.GET.get('cita', '')
     reserva = None
     if seleccion:
@@ -315,10 +341,14 @@ def pagar_cita_cliente(request, pk=None):
             return redirect('pagar_cita_cliente')
         reserva = get_object_or_404(citas, pk=seleccion)
         reserva.porcentaje_configurado = ConfiguracionAbono.porcentaje_actual()
+    pagando_saldo = bool(reserva and reserva.id_abono_id)
     return render(request, 'pagar_cita_cliente.html', {
         'citas': citas,
         'reserva': reserva,
-        'pago_en_linea': mercado_pago.disponible(),
+        'pago_en_linea': pago_en_linea and (not pagando_saldo or not reserva.id_abono.simulado),
+        'pagando_saldo': pagando_saldo,
+        'saldo_iniciado': pagando_saldo and hasattr(reserva.id_abono, 'checkout_saldo'),
+        'enlace_pago_inicial': reserva.enlace_mercado_pago if reserva and not pagando_saldo else '',
     })
 
 

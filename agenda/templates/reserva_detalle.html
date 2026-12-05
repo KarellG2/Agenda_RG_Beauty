@@ -52,6 +52,9 @@
                                 <dt>Pago de la cita cancelada</dt>
                                 <dd>{{ reserva.monto_abono|floatformat:"2g" }} CLP{% if not reserva.id_abono.simulado and not vista_cliente %} · Revisar reembolso.{% endif %}</dd>
                             </div>
+                            {% if reserva.id_abono.saldo_pagado %}
+                                <div><dt>Pago del saldo</dt><dd>{{ reserva.id_abono.saldo_pagado|floatformat:"2g" }} CLP</dd></div>
+                            {% endif %}
                         {% endif %}
                     </dl>
                 </section>

@@ -26,5 +26,3 @@ services:
         fromDatabase:
           name: rg-beauty-db
           property: connectionString
-      - key: MERCADO_PAGO_ACTIVO
-        value: "false"

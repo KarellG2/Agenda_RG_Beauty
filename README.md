@@ -28,7 +28,7 @@ Para ejecutar la suite, usa `python manage.py test` con un usuario MySQL que pue
 3. Verifica que la propuesta incluya un **Web Service Free** y **PostgreSQL Free**, ambos en Virginia, y aplica el Blueprint.
 4. Sigue la instalación, la publicación de archivos estáticos y las migraciones en **Deploys**. Cuando termine, abre la URL `onrender.com` que muestra el servicio.
 
-El Blueprint genera `DJANGO_SECRET_KEY` y asigna la URL interna de PostgreSQL a `DATABASE_URL`. Define además `DJANGO_ENV=production`, `PYTHON_VERSION=3.12.16` y `MERCADO_PAGO_ACTIVO=false`. Render proporciona `RENDER_EXTERNAL_HOSTNAME` y `PORT`.
+El Blueprint genera `DJANGO_SECRET_KEY` y asigna la URL interna de PostgreSQL a `DATABASE_URL`. Define además `DJANGO_ENV=production` y `PYTHON_VERSION=3.12.16`. Render proporciona `RENDER_EXTERNAL_HOSTNAME` y `PORT`. La aplicación usa `MERCADO_PAGO_ACTIVO=false` de forma predeterminada. Gestiona ese valor desde **Environment** del servicio de Render.
 
 Para crear los servicios manualmente, selecciona planes **Free** en la misma región y asigna las mismas variables. Obtén `DATABASE_URL` de **PostgreSQL → Connect → Internal Database URL** y genera una clave exclusiva del servicio para `DJANGO_SECRET_KEY`.
 

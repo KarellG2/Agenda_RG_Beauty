@@ -5,16 +5,16 @@ import logging
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from urllib.error import URLError
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import PagoAbono, Reserva
+from .models import PagoAbono, PagoSaldoMercadoPago, Reserva
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +35,11 @@ def disponible():
     )
 
 
-def _api(ruta, contenido=None):
+def _api(ruta, contenido=None, *, metodo=None):
     solicitud = Request(
         'https://api.mercadopago.com' + ruta,
         data=json.dumps(contenido).encode() if contenido is not None else None,
+        method=metodo,
         headers={
             'Authorization': f'Bearer {settings.MERCADO_PAGO_ACCESS_TOKEN}',
             'Content-Type': 'application/json',
@@ -55,26 +56,69 @@ def _api(ruta, contenido=None):
 
 
 def crear_checkout(reserva):
-    importe = reserva.importe_pago_solicitado.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
+    importe, enlace, _ = _crear_preferencia(
+        reserva, str(reserva.referencia_mercado_pago), reserva.importe_pago_solicitado, reserva.etiqueta_pago,
+        _vencimiento_reserva(reserva),
+    )
+    return importe, enlace
+
+
+def checkout_saldo(reserva):
+    vencimiento = _vencimiento_reserva(reserva)
+    checkout = PagoSaldoMercadoPago.objects.filter(abono_id=reserva.id_abono_id).first()
+    if checkout:
+        if checkout.vence_en != vencimiento:
+            # Mantiene la misma preferencia y referencia tras un cambio de hora.
+            ruta = '/checkout/preferences/' + quote(checkout.preferencia_id, safe='')
+            _api(ruta, _vigencia_preferencia(vencimiento), metodo='PUT')
+            checkout.vence_en = vencimiento
+            checkout.save(update_fields=['vence_en'])
+        return checkout.enlace
+
+    referencia = uuid4()
+    saldo = reserva.saldo_restante
+    importe, enlace, preferencia_id = _crear_preferencia(
+        reserva, f'saldo-{referencia}', saldo, 'Saldo de la cita', vencimiento,
+    )
+    if not isinstance(preferencia_id, str) or not 0 < len(preferencia_id) <= 100:
+        raise MercadoPagoError('Mercado Pago no devolvió el identificador de la preferencia.')
+    PagoSaldoMercadoPago.objects.create(
+        abono_id=reserva.id_abono_id, referencia=referencia, preferencia_id=preferencia_id,
+        enlace=enlace, vence_en=vencimiento, saldo=saldo, importe=importe,
+    )
+    return enlace
+
+
+def _vencimiento_reserva(reserva):
+    return timezone.make_aware(datetime.combine(reserva.fecha, reserva.hora))
+
+
+def _vigencia_preferencia(vencimiento):
+    return {
+        'expires': True,
+        'expiration_date_from': timezone.localtime().isoformat(timespec='milliseconds'),
+        'expiration_date_to': vencimiento.isoformat(timespec='milliseconds'),
+    }
+
+
+def _crear_preferencia(reserva, referencia, monto, etiqueta, vencimiento):
+    importe = monto.quantize(Decimal('1'), rounding=ROUND_HALF_UP)
     if importe <= 0:
         raise MercadoPagoError('El importe no se puede cobrar en línea.')
 
     base = settings.MERCADO_PAGO_PUBLIC_URL
     retorno = base + reverse('ver_citas_cliente')
-    vencimiento = timezone.make_aware(datetime.combine(reserva.fecha, reserva.hora))
     respuesta = _api('/checkout/preferences', {
-        'external_reference': str(reserva.referencia_mercado_pago),
+        'external_reference': referencia,
         'items': [{
-            'title': f'{reserva.etiqueta_pago} · {reserva.id_personal_servicio.id_servicio.nombre_s}'[:120],
+            'title': f'{etiqueta} · {reserva.id_personal_servicio.id_servicio.nombre_s}'[:120],
             'currency_id': 'CLP',
             'quantity': 1,
             'unit_price': int(importe),
         }],
         'back_urls': {estado: retorno for estado in ('success', 'failure', 'pending')},
         'notification_url': base + reverse('mercado_pago_webhook') + '?source_news=webhooks',
-        'expires': True,
-        'expiration_date_from': timezone.localtime().isoformat(timespec='milliseconds'),
-        'expiration_date_to': vencimiento.isoformat(timespec='milliseconds'),
+        **_vigencia_preferencia(vencimiento),
     })
     campo_enlace = 'sandbox_init_point' if settings.MERCADO_PAGO_ACCESS_TOKEN.startswith('TEST-') else 'init_point'
     enlace = respuesta.get(campo_enlace, '')
@@ -85,7 +129,7 @@ def crear_checkout(reserva):
         'www.mercadopago.cl', 'sandbox.mercadopago.cl', 'www.mercadopago.com', 'sandbox.mercadopago.com',
     } or len(enlace) > 500:
         raise MercadoPagoError('Mercado Pago no devolvió un enlace de pago válido.')
-    return importe, enlace
+    return importe, enlace, respuesta.get('id')
 
 
 def firma_valida(request, pago_id):
@@ -112,12 +156,17 @@ def verificar_pago(pago_id):
         return
     if str(pago.get('id')) != pago_id:
         return
+    referencia_externa = str(pago.get('external_reference', ''))
     try:
-        referencia = UUID(str(pago.get('external_reference')))
+        referencia = UUID(referencia_externa.removeprefix('saldo-'))
         importe = Decimal(str(pago.get('transaction_amount')))
     except (ValueError, InvalidOperation):
         return
     if not importe.is_finite() or importe <= 0:
+        return
+
+    if referencia_externa.startswith('saldo-'):
+        _registrar_saldo(referencia, importe, pago_id)
         return
 
     with transaction.atomic():
@@ -136,3 +185,22 @@ def verificar_pago(pago_id):
         if reserva.estado != 'cancelado':
             reserva.estado = 'confirmado'
         reserva.save(update_fields=['id_abono', 'estado'])
+
+
+def _registrar_saldo(referencia, importe, pago_id):
+    checkout = PagoSaldoMercadoPago.objects.filter(referencia=referencia).first()
+    if checkout is None or checkout.importe != importe:
+        return
+    with transaction.atomic():
+        abono = PagoAbono.objects.select_for_update().get(pk=checkout.abono_id)
+        checkout.refresh_from_db(fields=['pago_mercado_pago'])
+        if checkout.pago_mercado_pago == pago_id or abono.pago_mercado_pago == pago_id:
+            return
+        if checkout.pago_mercado_pago:
+            logger.warning('Pago adicional de Mercado Pago %s para el saldo del abono %s', pago_id, abono.pk)
+            return
+
+        checkout.pago_mercado_pago = pago_id
+        checkout.save(update_fields=['pago_mercado_pago'])
+        abono.saldo_pagado += checkout.saldo
+        abono.save(update_fields=['saldo_pagado'])

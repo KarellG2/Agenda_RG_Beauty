@@ -33,18 +33,18 @@
                     <button type="submit" class="btn-outline">Ver opciones de pago</button>
                 </form>
                 {% if reserva %}
-                    {% if reserva.enlace_mercado_pago %}
+                    {% if enlace_pago_inicial %}
                         <div class="pago-aviso">
                             <p>Confirmación de Mercado Pago pendiente.</p>
                             {% if pago_en_linea %}
-                                <a class="primary-btn" href="{{ reserva.enlace_mercado_pago }}">Continuar en Mercado Pago</a>
+                                <a class="primary-btn" href="{{ enlace_pago_inicial }}">Continuar en Mercado Pago</a>
                             {% endif %}
                         </div>
                     {% else %}
                         <form id="pago-cita-form" method="post" action="{% url 'pagar_cita_cliente' %}">
                             {% csrf_token %}
                             <input type="hidden" name="cita" value="{{ reserva.pk }}">
-                            {% if reserva.puede_pagar_saldo %}
+                            {% if pagando_saldo %}
                                 <input type="hidden" name="modalidad" value="saldo">
                                 <div>
                                     <h2>Completar pago</h2>
@@ -73,8 +73,8 @@
                                     </fieldset>
                                 {% endif %}
                             {% endif %}
-                            {% if pago_en_linea and not reserva.puede_pagar_saldo %}
-                                <p>La cita se confirma cuando Mercado Pago aprueba el pago.</p>
+                            {% if pago_en_linea %}
+                                <p>{% if pagando_saldo %}El saldo se actualizará cuando Mercado Pago apruebe el pago.{% else %}La cita se confirma cuando Mercado Pago aprueba el pago.{% endif %}</p>
                             {% else %}
                                 <fieldset class="pago-opciones">
                                     <legend>Elige un medio de pago</legend>
@@ -87,7 +87,7 @@
                             {% endif %}
                             <div class="pago-acciones">
                                 <a class="btn-outline" href="{% url 'ver_citas_cliente' %}">Volver a mis citas</a>
-                                <button type="submit" class="primary-btn">{% if reserva.puede_pagar_saldo %}Pagar saldo{% elif pago_en_linea %}Ir a Mercado Pago{% else %}Confirmar cita{% endif %}</button>
+                                <button type="submit" class="primary-btn">{% if saldo_iniciado %}Continuar en Mercado Pago{% elif pagando_saldo %}Pagar saldo{% elif pago_en_linea %}Ir a Mercado Pago{% else %}Confirmar cita{% endif %}</button>
                             </div>
                         </form>
                     {% endif %}
@@ -95,7 +95,7 @@
             {% else %}
                 <p>No tienes citas disponibles para pagar.</p>
             {% endif %}
-            {% if not reserva or reserva.enlace_mercado_pago %}
+            {% if not reserva or enlace_pago_inicial %}
                 <div class="pago-acciones">
                     <a class="btn-outline" href="{% url 'ver_citas_cliente' %}">Volver a mis citas</a>
                 </div>
@@ -111,7 +111,7 @@
                     <div><dt>Total de la cita</dt><dd>{{ reserva.precio_cita|floatformat:"2g" }} CLP</dd></div>
                     <div class="pago-resumen-total">
                         <dt>A pagar ahora</dt>
-                        <dd id="importe-actual" aria-live="polite">{% if reserva.puede_pagar_saldo %}{{ reserva.saldo_restante|floatformat:"2g" }}{% else %}{{ reserva.importe_pago_solicitado|floatformat:"2g" }}{% endif %} CLP</dd>
+                        <dd id="importe-actual" aria-live="polite">{% if pagando_saldo %}{{ reserva.saldo_restante|floatformat:"2g" }}{% else %}{{ reserva.importe_pago_solicitado|floatformat:"2g" }}{% endif %} CLP</dd>
                     </div>
                 </dl>
             </aside>

@@ -13,7 +13,7 @@ from django.db.migrations.recorder import MigrationRecorder
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
-from .models import BloqueoAgenda, DiaAgenda, ProgramacionRespaldo, RespaldoProgramado
+from .models import BloqueoAgenda, DiaAgenda, PagoSaldoMercadoPago, ProgramacionRespaldo, RespaldoProgramado
 
 
 def puede_descargar_respaldo(usuario):
@@ -39,13 +39,13 @@ def escribir_respaldo(archivo, *, admitir_agenda_anterior=False):
                 cursor.execute(aislamiento)
         excluir = ['auth.permission', 'agenda.programacionrespaldo', 'agenda.respaldoprogramado']
         if admitir_agenda_anterior:
-            modelos = (DiaAgenda, BloqueoAgenda)
             tablas = set(connection.introspection.table_names())
-            if tablas.isdisjoint(modelo._meta.db_table for modelo in modelos):
-                migrada = MigrationRecorder(connection).migration_qs.filter(
-                    app='agenda', name='0017_bloqueos_agenda',
-                ).exists()
-                if not migrada:
+            migraciones = MigrationRecorder(connection).migration_qs.filter(app='agenda')
+            for migracion, modelos in (
+                ('0017_bloqueos_agenda', (DiaAgenda, BloqueoAgenda)),
+                ('0019_pago_saldo_mercado_pago', (PagoSaldoMercadoPago,)),
+            ):
+                if tablas.isdisjoint(modelo._meta.db_table for modelo in modelos) and not migraciones.filter(name=migracion).exists():
                     excluir.extend(modelo._meta.label_lower for modelo in modelos)
         with GzipFile(filename='', fileobj=archivo, mode='wb') as comprimido:
             with TextIOWrapper(comprimido, encoding='utf-8') as salida:

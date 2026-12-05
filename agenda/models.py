@@ -271,6 +271,18 @@ class PagoAbono(models.Model):
         return str(self.valor)
 
 
+class PagoSaldoMercadoPago(models.Model):
+    id = models.AutoField(primary_key=True)
+    abono = models.OneToOneField(PagoAbono, on_delete=models.CASCADE, related_name='checkout_saldo')
+    referencia = models.UUIDField(unique=True)
+    preferencia_id = models.CharField(max_length=100)
+    enlace = models.URLField(max_length=500)
+    vence_en = models.DateTimeField()
+    saldo = models.DecimalField(max_digits=10, decimal_places=2)
+    importe = models.PositiveBigIntegerField()
+    pago_mercado_pago = models.CharField(max_length=32, null=True, blank=True, unique=True)
+
+
 # TABLA RESERVA
 
 class Reserva(models.Model):
@@ -401,8 +413,9 @@ class Reserva(models.Model):
     def puede_pagar_saldo(self):
         return (
             self.id_abono_id
-            and self.id_abono.simulado
+            and self.precio_acordado is not None
             and self.modalidad_pago == self.ModalidadPago.ABONO
+            and (self.id_abono.simulado or self.id_abono.pago_mercado_pago)
             and self.saldo_restante > 0
         )
 

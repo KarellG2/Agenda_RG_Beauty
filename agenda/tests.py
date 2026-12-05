@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
@@ -29,6 +30,7 @@ from .models import (
     DiaAgenda,
     Etiqueta,
     PagoAbono,
+    PagoSaldoMercadoPago,
     Personal,
     ProgramacionRespaldo,
     Reserva,
@@ -1683,6 +1685,106 @@ class ReservaCrudTests(TestCase):
         self.assertEqual(self.client.post(webhook, headers=encabezados).status_code, 200)
         self.reserva.refresh_from_db()
         self.assertEqual(self.reserva.id_abono_id, abono_id)
+
+    @override_settings(
+        MERCADO_PAGO_ACTIVO=True,
+        MERCADO_PAGO_ACCESS_TOKEN='token-de-prueba',
+        MERCADO_PAGO_WEBHOOK_SECRET='firma-de-prueba',
+        MERCADO_PAGO_PUBLIC_URL='https://rg-beauty.example',
+    )
+    @patch('agenda.mercado_pago._api')
+    def test_saldo_de_un_abono_previo_de_mercado_pago_se_confirma_una_vez(self, api):
+        abono = PagoAbono.objects.create(valor=4800, fecha=timezone.localdate(), pago_mercado_pago='1234')
+        self.reserva.id_abono = abono
+        self.reserva.precio_acordado = 24000
+        self.reserva.modalidad_pago = Reserva.ModalidadPago.ABONO
+        self.reserva.estado = 'confirmado'
+        self.reserva.referencia_mercado_pago = uuid4()
+        self.reserva.importe_mercado_pago = 4800
+        enlace_abono = 'https://www.mercadopago.cl/checkout/v1/redirect?pref_id=123'
+        self.reserva.enlace_mercado_pago = enlace_abono
+        self.reserva.save()
+        self.reserva.refresh_from_db()
+
+        mis_citas = reverse('ver_citas_cliente')
+        pagar = reverse('pagar_cita_cliente')
+        checkout_url = reverse('reserva_confirmar_cliente', args=[self.reserva.pk])
+        datos = {'cita': self.reserva.pk, 'modalidad': 'saldo'}
+        with self.settings(MERCADO_PAGO_ACTIVO=False):
+            self.assertNotContains(self.client.get(mis_citas), 'Pagar saldo')
+            self.assertRedirects(self.client.post(pagar, datos), mis_citas)
+            api.assert_not_called()
+
+        self.assertContains(self.client.get(mis_citas), 'Pagar saldo')
+        self.assertContains(self.client.get(reverse('reserva_detalle', args=[self.reserva.pk])), 'Pagar saldo')
+        pantalla_pago = self.client.get(checkout_url)
+        self.assertContains(pantalla_pago, 'Completar pago')
+        self.assertNotContains(pantalla_pago, enlace_abono)
+        self.assertNotContains(pantalla_pago, 'medio_simulado')
+
+        enlace_saldo = 'https://www.mercadopago.cl/checkout/v1/redirect?pref_id=saldo'
+        api.return_value = {'id': '12345-saldo', 'init_point': enlace_saldo}
+        self.assertRedirects(self.client.post(pagar, datos), enlace_saldo, fetch_redirect_response=False)
+        checkout = PagoSaldoMercadoPago.objects.get(abono=abono)
+        referencia = f'saldo-{checkout.referencia}'
+        self.assertEqual(api.call_args.args[0], '/checkout/preferences')
+        self.assertEqual(api.call_args.args[1]['items'][0]['unit_price'], 19200)
+        self.assertEqual(api.call_args.args[1]['external_reference'], referencia)
+        self.assertRedirects(self.client.post(pagar, datos), enlace_saldo, fetch_redirect_response=False)
+        api.assert_called_once()
+        self.assertContains(self.client.get(checkout_url), 'Continuar en Mercado Pago')
+
+        otro_usuario = get_user_model().objects.create_user(username='otra-cuenta-saldo')
+        Cliente.objects.create(nombre_c='Otra cuenta', usuario=otro_usuario)
+        otro = Client()
+        otro.force_login(otro_usuario)
+        self.assertEqual(otro.get(checkout_url).status_code, 404)
+        self.assertEqual(otro.post(pagar, datos).status_code, 404)
+        api.assert_called_once()
+
+        self.reserva.hora = time(11)
+        self.reserva.save(update_fields=['hora'])
+        self.assertRedirects(self.client.post(pagar, datos), enlace_saldo, fetch_redirect_response=False)
+        self.assertEqual(api.call_args.args[0], '/checkout/preferences/12345-saldo')
+        self.assertEqual(api.call_args.kwargs['metodo'], 'PUT')
+        checkout.refresh_from_db()
+        self.assertEqual(checkout.vence_en, timezone.make_aware(datetime.combine(self.reserva.fecha, time(11))))
+        self.assertEqual(PagoSaldoMercadoPago.objects.filter(abono=abono).count(), 1)
+
+        def notificar(pago_id, **campos):
+            api.return_value = {
+                'id': pago_id, 'status': 'approved', 'currency_id': 'CLP',
+                'external_reference': referencia, 'transaction_amount': 19200, **campos,
+            }
+            marca = '1780000000000'
+            firma = hmac.new(
+                b'firma-de-prueba', f'id:{pago_id};request-id:prueba;ts:{marca};'.encode(), hashlib.sha256,
+            ).hexdigest()
+            ruta = reverse('mercado_pago_webhook') + f'?data.id={pago_id}'
+            return self.client.post(ruta, headers={'x-request-id': 'prueba', 'x-signature': f'ts={marca},v1={firma}'})
+
+        for campos in ({'status': 'pending'}, {'transaction_amount': '19200.01'}, {'currency_id': 'USD'}):
+            self.assertEqual(notificar(2345, **campos).status_code, 200)
+            self.reserva.refresh_from_db()
+            self.assertEqual(self.reserva.saldo_restante, 19200)
+
+        self.assertEqual(notificar(1234, external_reference=str(self.reserva.referencia_mercado_pago),
+                                   transaction_amount=4800).status_code, 200)
+        self.assertEqual(notificar(2345).status_code, 200)
+        self.assertEqual(notificar(2345).status_code, 200)
+        with self.assertLogs('agenda.mercado_pago', level='WARNING'):
+            self.assertEqual(notificar(3456).status_code, 200)
+        self.reserva.refresh_from_db()
+        checkout.refresh_from_db()
+        self.assertEqual(self.reserva.id_abono_id, abono.pk)
+        self.assertEqual(self.reserva.id_abono.pago_mercado_pago, '1234')
+        self.assertEqual(checkout.pago_mercado_pago, '2345')
+        self.assertEqual(self.reserva.id_abono.saldo_pagado, 19200)
+        self.assertEqual(self.reserva.saldo_restante, 0)
+        self.assertNotContains(self.client.get(mis_citas), 'Pagar saldo')
+        api.reset_mock()
+        self.assertRedirects(self.client.post(pagar, datos), pagar)
+        api.assert_not_called()
 
 
 class ReservaConcurrenciaTests(TransactionTestCase):
