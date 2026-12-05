@@ -97,13 +97,14 @@ def home(request):
 @user_passes_test(es_cliente, login_url='login_cliente')
 def landing_cliente(request):
     cliente = get_object_or_404(Cliente, usuario=request.user)
+    ahora = timezone.localtime()
     citas = Reserva.objects.filter(
-            id_cliente=cliente
-        ).select_related(
-            'id_personal',
-            'id_personal_servicio__id_servicio',
-            'id_personal_servicio__id_personal'
-        ).order_by('fecha', 'hora')
+        Q(fecha__gt=ahora.date()) | Q(fecha=ahora.date(), hora__gt=ahora.time()),
+        id_cliente=cliente,
+    ).exclude(estado='cancelado').select_related(
+        'id_personal',
+        'id_personal_servicio__id_servicio',
+    ).order_by('fecha', 'hora')
         
     return render(
         request,

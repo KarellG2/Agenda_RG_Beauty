@@ -2,7 +2,7 @@
 {% load static %}
 
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'acceso.css' %}?v=3">
+<link rel="stylesheet" href="{% static 'acceso.css' %}?v=4">
 {% endblock %}
 
 {% block topbar %}{% endblock %}
@@ -20,7 +20,6 @@
 
         <div class="access-opciones auth-login">
             <h1 id="login-title">{% block login_titulo %}{% endblock %}</h1>
-            {% block login_ayuda %}{% endblock %}
             <form method="post" action="{% block login_url %}{% endblock %}" class="auth-form">
                 {% csrf_token %}
                 <input type="hidden" name="next" value="{{ next }}">
@@ -35,6 +34,9 @@
                 <div class="auth-field">
                     <label for="{{ form.password.id_for_label }}">Contraseña</label>
                     {{ form.password }}
+                    {% if form.password.help_text %}
+                        <small class="auth-ayuda" id="{{ form.password.auto_id }}_helptext">{{ form.password.help_text }}</small>
+                    {% endif %}
                     {{ form.password.errors }}
                 </div>
                 <button type="submit" class="primary-btn auth-submit">Iniciar sesión</button>

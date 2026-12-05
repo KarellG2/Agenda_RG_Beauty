@@ -181,9 +181,8 @@
 }
 
 .auth-ayuda {
-    margin: -8px 0 18px;
     color: var(--muted);
-    font: 0.88rem/1.5 "Segoe UI", sans-serif;
+    font: 0.82rem/1.45 "Segoe UI", sans-serif;
 }
 
 .auth-form {

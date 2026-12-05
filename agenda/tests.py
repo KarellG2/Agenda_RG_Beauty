@@ -8,7 +8,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, connections, transaction
-from django.test import Client, TestCase, TransactionTestCase, override_settings
+from django.test import Client, TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.urls import reverse
 from django.utils import timezone
 
@@ -1407,10 +1407,15 @@ class ReservaCrudTests(TestCase):
 
 
 class ReservaConcurrenciaTests(TransactionTestCase):
-    def test_mysql_rechaza_dos_reservas_simultaneas_para_el_mismo_horario(self):
-        if connection.vendor != 'mysql':
-            self.skipTest('Se requiere MySQL para comprobar el bloqueo de fila.')
+    @skipUnlessDBFeature('has_select_for_update')
+    def test_rechaza_dos_reservas_simultaneas_para_el_mismo_horario(self):
+        self.comprobar_competencia_por_horario(('10:00', '10:00'))
 
+    @skipUnlessDBFeature('has_select_for_update')
+    def test_rechaza_dos_reservas_simultaneas_con_traslape(self):
+        self.comprobar_competencia_por_horario(('10:00', '11:00'))
+
+    def comprobar_competencia_por_horario(self, horarios):
         personal = Personal.objects.create(
             nombre='Profesional de prueba', credenciales='', años_experiencia=1,
             id_rol=Rol.objects.create(nombre_rol='Rol de prueba', descripcion=''),
@@ -1418,7 +1423,7 @@ class ReservaConcurrenciaTests(TransactionTestCase):
         asignacion = ServicioPersonal.objects.create(
             id_personal=personal,
             id_servicio=Servicio.objects.create(nombre_s='Servicio de prueba', descripcion=''),
-            duracion_aproximada=60,
+            duracion_aproximada=90,
             precio=5000,
         )
         fecha = timezone.localdate() + timedelta(days=1)
@@ -1426,7 +1431,6 @@ class ReservaConcurrenciaTests(TransactionTestCase):
             'profesional': personal.pk,
             'id_personal_servicio': asignacion.pk,
             'fecha': fecha.isoformat(),
-            'hora': '10:00',
         }
         barrera = Barrier(2, timeout=10)
         validar = ReservaClienteForm.is_valid
@@ -1440,6 +1444,7 @@ class ReservaConcurrenciaTests(TransactionTestCase):
             try:
                 return Client().post(reverse('agendar_cita'), {
                     **datos,
+                    'hora': horarios[indice - 1],
                     'nombre_cliente': f'Cliente de prueba {indice}',
                     'telefono_cliente': f'+56 9 1234 567{indice}',
                     'correo_cliente': f'cliente{indice}@example.invalid',
@@ -1454,7 +1459,7 @@ class ReservaConcurrenciaTests(TransactionTestCase):
         rechazada = next(respuesta for respuesta in respuestas if respuesta.status_code == 200)
         self.assertContains(rechazada, 'Ese profesional ya tiene una cita en ese horario.')
         self.assertEqual(Reserva.objects.filter(
-            id_personal=personal, fecha=fecha, hora='10:00',
+            id_personal=personal, fecha=fecha,
         ).exclude(estado='cancelado').count(), 1)
 
 
@@ -2472,6 +2477,32 @@ class ClienteAccountTests(TestCase):
         self.assertContains(response, f'href="{reverse("ver_citas_cliente")}"')
         self.assertContains(response, f'href="{reverse("mi_cuenta")}"')
         self.assertContains(response, f'action="{reverse("logout")}"')
+
+    def test_inicio_cliente_muestra_solo_citas_futuras_activas(self):
+        hoy = timezone.localdate()
+        manana = hoy + timedelta(days=1)
+        self.assertRedirects(
+            self.reservar(fecha=manana.isoformat()),
+            reverse('ver_citas_cliente'),
+        )
+        proxima = Reserva.objects.get()
+        reservas = {
+            'id_cliente': proxima.id_cliente,
+            'id_personal': proxima.id_personal,
+            'id_personal_servicio': proxima.id_personal_servicio,
+        }
+        pasada = Reserva.objects.create(
+            **reservas, fecha=hoy - timedelta(days=1), hora='11:00',
+        )
+        cancelada = Reserva.objects.create(
+            **reservas, fecha=manana, hora='11:00', estado='cancelado',
+        )
+
+        inicio = self.client.get(reverse('landing_cliente'))
+        historial = self.client.get(reverse('ver_citas_cliente'))
+
+        self.assertEqual(list(inicio.context['citas']), [proxima])
+        self.assertCountEqual(historial.context['citas'], [pasada, proxima, cancelada])
 
     def test_landing_cliente_redirige_a_login_si_no_hay_sesion(self):
         response = self.client.get(reverse('landing_cliente'))

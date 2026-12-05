@@ -1,0 +1,30 @@
+databases:
+  - name: rg-beauty-db
+    databaseName: rg_beauty
+    plan: free
+    region: virginia
+    postgresMajorVersion: "18"
+
+services:
+  - type: web
+    name: rg-beauty
+    runtime: python
+    plan: free
+    region: virginia
+    branch: main
+    autoDeployTrigger: commit
+    buildCommand: bash build.sh
+    startCommand: python -m gunicorn rg_beauty.wsgi:application --bind "0.0.0.0:$PORT" --workers 1 --threads 2
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.16"
+      - key: DJANGO_ENV
+        value: production
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: rg-beauty-db
+          property: connectionString
+      - key: MERCADO_PAGO_ACTIVO
+        value: "false"

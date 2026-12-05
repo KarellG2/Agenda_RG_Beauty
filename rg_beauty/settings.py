@@ -12,11 +12,18 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 
 from pathlib import Path
 import os
+import re
+
+from django import VERSION as DJANGO_VERSION
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / '.env')
+EN_RENDER = os.getenv('RENDER', '').lower() == 'true'
+PRODUCCION = EN_RENDER or os.getenv('DJANGO_ENV', '').lower() == 'production'
+if not PRODUCCION:
+    load_dotenv(BASE_DIR / '.env')
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
@@ -26,16 +33,24 @@ load_dotenv(BASE_DIR / '.env')
 SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY')
 
 if not SECRET_KEY:
-    raise ValueError("La variable de entorno DJANGO_SECRET_KEY no está configurada.")
+    raise ImproperlyConfigured('Configura DJANGO_SECRET_KEY para iniciar Django.')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv('DJANGO_DEBUG', 'False').lower() in ('1', 'true', 'yes')
+DEBUG = not PRODUCCION and os.getenv('DJANGO_DEBUG', 'False').lower() in ('1', 'true', 'yes')
 
-ALLOWED_HOSTS = [
-    host.strip()
-    for host in os.getenv('DJANGO_ALLOWED_HOSTS', '').split(',')
-    if host.strip()
-]
+if PRODUCCION:
+    render_hostname = os.getenv('RENDER_EXTERNAL_HOSTNAME', '').strip()
+    if not re.fullmatch(r'[a-zA-Z0-9.-]+', render_hostname):
+        raise ImproperlyConfigured('Configura RENDER_EXTERNAL_HOSTNAME como un dominio sin protocolo ni puerto.')
+    ALLOWED_HOSTS = [render_hostname]
+    CSRF_TRUSTED_ORIGINS = [f'https://{render_hostname}']
+else:
+    ALLOWED_HOSTS = ['localhost', '127.0.0.1', '[::1]']
+    ALLOWED_HOSTS.extend(
+        host.strip()
+        for host in os.getenv('DJANGO_ALLOWED_HOSTS', '').split(',')
+        if host.strip() and host.strip() not in ALLOWED_HOSTS
+    )
 
 
 # Application definition
@@ -61,6 +76,8 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'axes.middleware.AxesMiddleware',
 ]
+if PRODUCCION:
+    MIDDLEWARE.insert(1, 'whitenoise.middleware.WhiteNoiseMiddleware')
 
 ROOT_URLCONF = 'rg_beauty.urls'
 
@@ -85,16 +102,31 @@ WSGI_APPLICATION = 'rg_beauty.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.mysql',
-        'NAME': os.getenv('DB_NAME'),
-        'USER': os.getenv('DB_USER'),
-        'PASSWORD': os.getenv('DB_PASSWORD'),
-        'HOST': os.getenv('DB_HOST'),
-        'PORT': os.getenv('DB_PORT'),
+if PRODUCCION:
+    database_url = os.getenv('DATABASE_URL', '').strip()
+    if not database_url.startswith(('postgresql://', 'postgres://')):
+        raise ImproperlyConfigured('Configura DATABASE_URL con la URL de PostgreSQL.')
+
+    import dj_database_url
+
+    try:
+        postgres = dj_database_url.parse(database_url, conn_max_age=60, conn_health_checks=True)
+    except ValueError:
+        raise ImproperlyConfigured('DATABASE_URL no es una URL válida de PostgreSQL.') from None
+    if not postgres.get('HOST') or not postgres.get('NAME'):
+        raise ImproperlyConfigured('DATABASE_URL debe incluir el servidor y el nombre de la base.')
+    DATABASES = {'default': postgres}
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.mysql',
+            'NAME': os.getenv('DB_NAME'),
+            'USER': os.getenv('DB_USER'),
+            'PASSWORD': os.getenv('DB_PASSWORD'),
+            'HOST': os.getenv('DB_HOST'),
+            'PORT': os.getenv('DB_PORT'),
+        },
     }
-}
 
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
@@ -153,6 +185,12 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = '/static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+if PRODUCCION:
+    STORAGES = {
+        'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+        'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
+    }
 LOGIN_REDIRECT_URL = '/agendar_cita_admin/'
 LOGIN_URL = '/login/'
 LOGOUT_REDIRECT_URL = '/'
@@ -161,11 +199,12 @@ LOGOUT_REDIRECT_URL = '/'
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
+if DJANGO_VERSION >= (6, 1):
+    MAILERS = {} if PRODUCCION else {
+        'default': {'BACKEND': 'django.core.mail.backends.console.EmailBackend'},
+    }
+else:
+    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
 
 AUTHENTICATION_BACKENDS = [
     'axes.backends.AxesStandaloneBackend',
@@ -179,6 +218,8 @@ AXES_RESET_ON_SUCCESS = True
 AXES_LOCKOUT_PARAMETERS = [
     ['username', 'ip_address'],
 ]
+# Usar la dirección de la conexión, sin leer X-Forwarded-For enviado por clientes.
+AXES_IPWARE_META_PRECEDENCE_ORDER = ('REMOTE_ADDR',)
 
 CACHES = {
     'default': {
@@ -188,8 +229,13 @@ CACHES = {
 
 # SEGURIDAD
 
-SECURE_BROWSER_XSS_FILTER = True # <- Habilita el filtro XSS en el navegador
-SECURE_SSL_REDIRECT = False # <- Redirige todas las solicitudes HTTP a HTTPS
+if EN_RENDER:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+SECURE_SSL_REDIRECT = PRODUCCION
+SECURE_HSTS_SECONDS = 31536000 if PRODUCCION else 0
+SESSION_COOKIE_SECURE = PRODUCCION
+CSRF_COOKIE_SECURE = PRODUCCION
 SESSION_COOKIE_HTTPONLY = True # <- Evita que el cookie de sesión sea accesible mediante JavaScript
 SESSION_COOKIE_SAMESITE = 'Lax' # <- Evita que el cookie de sesión sea enviado en solicitudes de terceros
 

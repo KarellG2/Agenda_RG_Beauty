@@ -453,7 +453,6 @@ class RegistrosAuditoria(models.Model):
 
     class Meta:
         db_table = 'registros_auditoria'
-        managed = False
 
     def __str__(self):
         return f"Registro {self.id_registro}"

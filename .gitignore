@@ -7,6 +7,12 @@ env/
 venv/
 .venv/
 
+# Archivos generados y respaldos locales
+/staticfiles/
+/backups/
+*.dump
+*.backup
+
 # variables de entorno
 .env
 .env.*

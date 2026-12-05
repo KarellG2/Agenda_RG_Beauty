@@ -686,6 +686,7 @@ class AutenticacionClienteForm(forms.Form):
     )
     password = forms.CharField(
         label='Contraseña (tu teléfono)',
+        help_text='Usa tu teléfono como contraseña.',
         error_messages={'required': 'Ingresa tu teléfono como contraseña.'},
         widget=forms.PasswordInput(attrs={
             'autocomplete': 'current-password',
