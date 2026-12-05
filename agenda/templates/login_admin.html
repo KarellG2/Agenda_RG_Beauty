@@ -6,5 +6,6 @@
 {% block login_usuario %}Usuario administrador{% endblock %}
 
 {% block login_alternativa %}
-¿Eres cliente? <a href="{% url 'login_cliente' %}">Accede a tus citas</a>.
+<a href="{% url 'recuperar_clave' %}">Olvidé mi contraseña</a>
+<br>¿Eres cliente? <a href="{% url 'login_cliente' %}">Accede a tus citas</a>.
 {% endblock %}

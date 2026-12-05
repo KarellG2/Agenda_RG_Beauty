@@ -1,0 +1,6 @@
+{% extends "forms/login_base.html" %}
+
+{% block title %}{{ titulo_recuperacion }} | RG Beauty{% endblock %}
+{% block login_titulo %}{{ titulo_recuperacion }}{% endblock %}
+{% block login_form %}<p class="auth-ayuda">{{ mensaje_recuperacion }}</p>{% endblock %}
+{% block login_alternativa %}<a href="{% url 'login' %}">Volver a iniciar sesión</a>{% endblock %}

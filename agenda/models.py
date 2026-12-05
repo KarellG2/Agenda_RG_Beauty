@@ -1,4 +1,5 @@
 from decimal import Decimal, ROUND_HALF_UP
+from uuid import uuid4
 
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
@@ -317,6 +318,7 @@ class Reserva(models.Model):
     id_reserva = models.AutoField(primary_key=True)
     fecha = models.DateField()
     hora = models.TimeField()
+    recordatorio_habilitado = models.BooleanField(default=False)
 
     estado = models.CharField(
         max_length=20,
@@ -454,6 +456,70 @@ class Reserva(models.Model):
 
 
 # TABLA NOTIFICACION
+
+class CorreoAgenda(models.Model):
+    class Evento(models.TextChoices):
+        RESERVA = 'reserva', 'Reserva creada'
+        ABONO = 'abono', 'Abono realizado'
+        TOTAL = 'pago_total', 'Pago total'
+        SALDO = 'pago_saldo', 'Pago del saldo'
+        CANCELACION = 'cancelacion', 'Cancelación'
+        REAGENDAMIENTO = 'reagendamiento', 'Reagendamiento'
+        RECORDATORIO = 'recordatorio', 'Recordatorio'
+        RECUPERACION = 'recuperacion', 'Recuperación de contraseña'
+        PRUEBA = 'prueba', 'Correo de prueba'
+
+    class Estado(models.TextChoices):
+        PENDIENTE = 'pendiente', 'Pendiente'
+        ENVIANDO = 'enviando', 'Enviando'
+        ENVIADO = 'enviado', 'Enviado'
+        FALLIDO = 'fallido', 'Fallido'
+        INCIERTO = 'incierto', 'Por revisar'
+        DESCARTADO = 'descartado', 'Descartado'
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    clave = models.CharField(max_length=120, unique=True, null=True, blank=True)
+    cliente = models.ForeignKey(Cliente, on_delete=models.CASCADE, null=True, blank=True)
+    reserva = models.ForeignKey(Reserva, on_delete=models.SET_NULL, null=True, blank=True)
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, null=True, blank=True)
+    evento = models.CharField(max_length=16, choices=Evento.choices)
+    estado = models.CharField(max_length=12, choices=Estado.choices, default=Estado.PENDIENTE)
+    asunto = models.CharField(max_length=150, blank=True)
+    mensaje = models.TextField(blank=True)
+    destinatario = models.EmailField(blank=True)
+    creado = models.DateTimeField(auto_now_add=True)
+    proximo_intento = models.DateTimeField(default=timezone.now)
+    intentos = models.PositiveSmallIntegerField(default=0)
+    ultimo_intento = models.DateTimeField(null=True, blank=True)
+    enviado_en = models.DateTimeField(null=True, blank=True, db_index=True)
+    detalle_error = models.CharField(max_length=160, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['estado', 'proximo_intento'], name='correo_pendientes_idx')]
+
+
+EVENTOS_CORREO_CITA = tuple(
+    (valor, etiqueta) for valor, etiqueta in CorreoAgenda.Evento.choices
+    if valor not in (CorreoAgenda.Evento.RECUPERACION, CorreoAgenda.Evento.PRUEBA)
+)
+
+
+def eventos_correo_predeterminados():
+    return [valor for valor, _ in EVENTOS_CORREO_CITA]
+
+
+class ConfiguracionCorreos(models.Model):
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    activa = models.BooleanField(default=True)
+    eventos = models.JSONField(default=eventos_correo_predeterminados, blank=True)
+    horas_recordatorio = models.PositiveSmallIntegerField(
+        default=24, validators=[MinValueValidator(1), MaxValueValidator(720)],
+    )
+
+    @classmethod
+    def actual(cls):
+        return cls.objects.filter(pk=1).first() or cls(horas_recordatorio=settings.CORREOS_RECORDATORIO_HORAS)
+
 
 class Notificacion(models.Model):
     id_notificacion = models.AutoField(primary_key=True)

@@ -1,0 +1,21 @@
+{% extends "forms/login_base.html" %}
+
+{% block title %}Nueva contraseña | RG Beauty{% endblock %}
+{% block login_titulo %}Nueva contraseña{% endblock %}
+{% block login_form %}
+    {% if validlink %}
+        {{ block.super }}
+    {% else %}
+        <p class="auth-ayuda">El enlace venció o ya fue usado.</p>
+    {% endif %}
+{% endblock %}
+{% block login_campos %}
+    {% for campo in form %}
+        <div class="auth-field">
+            {{ campo.label_tag }}{{ campo }}{{ campo.errors }}
+            {% if campo.help_text %}<div class="auth-ayuda">{{ campo.help_text }}</div>{% endif %}
+        </div>
+    {% endfor %}
+{% endblock %}
+{% block login_boton %}Guardar contraseña{% endblock %}
+{% block login_alternativa %}<a href="{% url 'recuperar_clave' %}">Solicitar otro enlace</a>{% endblock %}

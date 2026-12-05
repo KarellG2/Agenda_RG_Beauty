@@ -227,12 +227,27 @@ LOGOUT_REDIRECT_URL = '/'
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
+GMAIL_CLIENT_ID = os.getenv('GMAIL_CLIENT_ID', '').strip()
+GMAIL_CLIENT_SECRET = os.getenv('GMAIL_CLIENT_SECRET', '').strip()
+GMAIL_REFRESH_TOKEN = os.getenv('GMAIL_REFRESH_TOKEN', '').strip()
+GMAIL_REMITENTE = os.getenv('GMAIL_REMITENTE', '').strip()
+CORREOS_TAREA_TOKEN = os.getenv('CORREOS_TAREA_TOKEN', '').strip()
+CORREOS_URL_PUBLICA = os.getenv(
+    'CORREOS_URL_PUBLICA',
+    f'https://{ALLOWED_HOSTS[0]}' if PRODUCCION else 'http://127.0.0.1:8000',
+).rstrip('/')
+CORREOS_RECORDATORIO_HORAS = int(os.getenv('CORREOS_RECORDATORIO_HORAS', '24'))
+PASSWORD_RESET_TIMEOUT = 60 * 60
+SESSION_COOKIE_AGE = 14 * 24 * 60 * 60
+
+backend_correo = (
+    'django.core.mail.backends.dummy.EmailBackend' if PRODUCCION
+    else 'django.core.mail.backends.console.EmailBackend'
+)
 if DJANGO_VERSION >= (6, 1):
-    MAILERS = {} if PRODUCCION else {
-        'default': {'BACKEND': 'django.core.mail.backends.console.EmailBackend'},
-    }
+    MAILERS = {'default': {'BACKEND': backend_correo}}
 else:
-    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+    EMAIL_BACKEND = backend_correo
 
 AUTHENTICATION_BACKENDS = [
     'axes.backends.AxesStandaloneBackend',

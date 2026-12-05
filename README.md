@@ -64,6 +64,25 @@ Los grupos **Dueña** y **Desarrolladores** tienen acceso completo al panel de R
 Los **Asistentes** pueden gestionar reservas y actualizar datos de contacto, con el número de acceso por SMS reservado a la cuenta del cliente y a los grupos con acceso completo. El personal con el permiso anterior de administración, sin grupo asignado, tiene acceso de asistente hasta recibir su nuevo grupo. Cada profesional ve su agenda y puede bloquear o liberar sus propias horas desde **Mi disponibilidad**.
 
 Asigna a Romina el grupo **Dueña** para habilitar **Bloquear varios días** en Configuración. Los profesionales crean bloqueos de un día completo o de algunas horas de un mismo día en **Mi disponibilidad**.
+
+### Correos y recuperación de contraseña
+
+En **Configuración → Notificaciones por correo**, activa los avisos, selecciona los eventos y fija la anticipación del recordatorio. **Ver historial** permite filtrar por estado. El consumo diario cuenta los envíos aceptados por el servicio desde la medianoche de Chile, incluidas las pruebas y recuperaciones. Los recordatorios corresponden a citas futuras creadas o reagendadas desde RG Beauty. La anticipación inicial es de 24 horas.
+
+En local, el contenido de los correos aparece en la terminal de Django. Puedes ejecutar `python manage.py procesar_correos` para comprobar recordatorios y reintentos. Configura el **Correo de recuperación** desde **Profesionales → Editar** para cada profesional o asistente. Podrán solicitar un enlace desde **Olvidé mi contraseña**. La casilla **Mantener mi sesión iniciada** ofrece 14 días de persistencia para clientes y equipo.
+
+#### Gmail API en Render
+
+1. Crea una cuenta Gmail exclusiva de RG Beauty. Habilita **Gmail API** en un proyecto de Google Cloud y configura el consentimiento OAuth y un cliente OAuth. Autoriza con la cuenta remitente, usando el alcance `https://www.googleapis.com/auth/gmail.send` y acceso `offline` para obtener el token de actualización. Si usas OAuth Playground, registra `https://developers.google.com/oauthplayground` como URI de redirección y usa tus propias credenciales OAuth. [OAuth 2.0 de Google](https://developers.google.com/identity/protocols/oauth2/web-server#offline) · [OAuth Playground](https://developers.google.com/oauthplayground/)
+2. En **Environment** del servicio web, guarda `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` y `GMAIL_REMITENTE` (la dirección Gmail que autorizó el acceso). Guarda las credenciales fuera del repositorio. Usa `CORREOS_URL_PUBLICA` si el enlace de recuperación debe apuntar a un dominio HTTPS distinto del dominio principal de Render. La aplicación obtiene y renueva el token de acceso por HTTPS. [Método de envío de Gmail](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send)
+3. Para uso continuo, revisa el estado de publicación de la aplicación OAuth. Los tokens de actualización de una aplicación externa en **Testing** con este alcance caducan a los siete días. Después del despliegue, usa **Enviar correo de prueba** con una dirección que controles y confirma la llegada. [Caducidad de tokens de Google](https://developers.google.com/identity/protocols/oauth2#expiration)
+
+#### Recordatorios y envíos pendientes
+
+1. Genera un valor aleatorio para `CORREOS_TAREA_TOKEN` y guárdalo en **Environment** de Render. Después del despliegue, crea un trabajo en Cron-job.org con el método **POST**, URL `https://<tu-servicio>.onrender.com/tareas/correos/` y cabecera `Authorization: Bearer <CORREOS_TAREA_TOKEN>`. Usa el mismo valor en ambos servicios. [Configuración de trabajos en Cron-job.org](https://docs.cron-job.org/rest-api.html)
+2. Programa la tarea cada cinco minutos y verifica que el historial de ejecución muestre HTTP 200. La respuesta incluye `enviados`, el número de correos aceptados en esa ejecución. La hora real de envío depende del intervalo del trabajo y de la cola pendiente.
+3. Los rechazos transitorios confirmados se reintentan con espera progresiva. Un envío cuyo resultado quedó incierto aparece como **Por revisar** para evitar reenviarlo automáticamente. Consulta el historial y la carpeta **Enviados** del remitente. Un fallo del proveedor queda en los registros de correo mientras la reserva o el pago ya guardado sigue disponible.
+
 - Render Free suspende el servicio tras un periodo sin tráfico y su base de datos gratuita vence a los 30 días. Guarda un respaldo con `pg_dump` y la URL externa antes del vencimiento. Mantén los archivos de respaldo y las credenciales fuera del repositorio.
 
 ### Respaldo desde el panel

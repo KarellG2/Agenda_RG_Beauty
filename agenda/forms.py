@@ -35,6 +35,25 @@ class ConfiguracionAbonoForm(forms.Form):
         return self.cleaned_data['porcentaje']
 
 
+class ConfiguracionCorreosForm(forms.ModelForm):
+    eventos = forms.MultipleChoiceField(
+        label='Tipos de notificación', choices=EVENTOS_CORREO_CITA, required=False,
+        widget=forms.CheckboxSelectMultiple,
+    )
+
+    class Meta:
+        model = ConfiguracionCorreos
+        fields = ['activa', 'eventos', 'horas_recordatorio']
+        labels = {'activa': 'Enviar notificaciones de citas', 'horas_recordatorio': 'Anticipación del recordatorio (horas)'}
+        widgets = {'horas_recordatorio': forms.NumberInput(attrs={'class': 'admin-field', 'min': 1, 'max': 720})}
+
+
+class CorreoPruebaForm(forms.Form):
+    destinatario = forms.EmailField(
+        label='Enviar prueba a', widget=forms.EmailInput(attrs={'class': 'admin-field', 'autocomplete': 'email'}),
+    )
+
+
 class ProgramacionRespaldoForm(forms.ModelForm):
     class Meta:
         model = ProgramacionRespaldo
@@ -360,6 +379,12 @@ class RolForm(forms.ModelForm):
 
 
 class PersonalForm(forms.ModelForm):
+    correo_acceso = forms.EmailField(
+        label='Correo de recuperación',
+        required=False,
+        max_length=254,
+        widget=forms.EmailInput(attrs={'class': 'admin-field', 'autocomplete': 'email'}),
+    )
     password = forms.CharField(
         label='Contraseña',
         help_text=(
@@ -441,6 +466,9 @@ class PersonalForm(forms.ModelForm):
         password = self.cleaned_data['password']
         validate_password(password)
         return password
+
+    def clean_correo_acceso(self):
+        return self.cleaned_data['correo_acceso'].strip().lower()
 
 
 class CategoriaServicioForm(forms.ModelForm):
@@ -785,6 +813,7 @@ class AutenticacionForm(forms.Form):
         label='Ingrese su Contraseña',
         error_messages={'required': 'Ingresa tu contraseña.'},
     )
+    recordar_sesion = forms.BooleanField(label='Mantener mi sesión iniciada', required=False)
 
 
 class AutenticacionClienteForm(forms.Form):
@@ -877,6 +906,8 @@ class PersonalUpdateForm(PersonalForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields.pop('password')
+        if not self.instance.usuario_id:
+            self.fields.pop('correo_acceso')
 
     class Meta(PersonalForm.Meta):
         fields = ['nombre', 'credenciales', 'años_experiencia', 'id_rol']

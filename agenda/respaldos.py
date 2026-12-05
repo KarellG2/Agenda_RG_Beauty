@@ -40,7 +40,7 @@ def escribir_respaldo(archivo, *, admitir_agenda_anterior=False):
                 cursor.execute(aislamiento)
         excluir = [
             'auth.permission', 'agenda.programacionrespaldo', 'agenda.respaldoprogramado',
-            'agenda.codigoclientesms', 'agenda.limitediariosms',
+            'agenda.codigoclientesms', 'agenda.limitediariosms', 'agenda.correoagenda',
         ]
         if admitir_agenda_anterior:
             tablas = set(connection.introspection.table_names())

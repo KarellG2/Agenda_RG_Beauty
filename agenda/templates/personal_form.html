@@ -35,7 +35,7 @@
                 <h2 id="professional-data-title">{% if profesional %}Ficha profesional{% else %}Datos profesionales{% endif %}</h2>
                 <div class="professional-fields">
                     {% for field in form %}
-                        {% if field.name != "password" and field.name != "nivel_acceso" %}
+                        {% if field.name != "password" and field.name != "nivel_acceso" and field.name != "correo_acceso" %}
                             <div class="service-form-field{% if field.name == 'nombre' or field.name == 'credenciales' %} professional-field-wide{% endif %}">
                                 {{ field.label_tag }}
                                 {{ field }}
@@ -81,6 +81,13 @@
                         {{ form.nivel_acceso.label_tag }}
                         {{ form.nivel_acceso }}
                         {{ form.nivel_acceso.errors }}
+                    </div>
+                {% endif %}
+                {% if form.correo_acceso %}
+                    <div class="service-form-field">
+                        {{ form.correo_acceso.label_tag }}
+                        {{ form.correo_acceso }}
+                        {{ form.correo_acceso.errors }}
                     </div>
                 {% endif %}
             </section>

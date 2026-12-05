@@ -1,8 +1,12 @@
+import base64
 import hashlib
 import hmac
 import json
+from urllib.parse import urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta
+from email import policy
+from email.parser import BytesParser
 from gzip import open as abrir_respaldo
 from io import StringIO
 from pathlib import Path
@@ -13,6 +17,8 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
+from django.core import mail
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -21,13 +27,15 @@ from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from . import sms
+from . import correos, sms
 from .forms import PersonalForm, ReservaClienteForm
 from .models import (
     BloqueoAgenda,
     Cliente,
     CategoriaServicio,
     CodigoClienteSMS,
+    ConfiguracionCorreos,
+    CorreoAgenda,
     ConfiguracionAbono,
     DiaAgenda,
     Etiqueta,
@@ -1429,6 +1437,9 @@ class ReservaCrudTests(TestCase):
         self.assertEqual(self.reserva.fecha.isoformat(), '2027-01-16')
         self.assertEqual(list(self.reserva.etiquetas.all()), [self.etiqueta])
         self.assertEqual(self.reserva.id_cliente, self.cliente)
+        aviso = CorreoAgenda.objects.get(reserva=self.reserva, evento=CorreoAgenda.Evento.REAGENDAMIENTO)
+        self.assertIn('16/01/2027', aviso.mensaje)
+        self.assertIn('10:00', aviso.mensaje)
 
     def test_editar_reserva_rechaza_horario_ocupado(self):
         Reserva.objects.create(
@@ -1493,6 +1504,8 @@ class ReservaCrudTests(TestCase):
         self.assertNotContains(cancelacion, 'reembolso')
         self.reserva.refresh_from_db()
         self.assertEqual(self.reserva.estado, 'cancelado')
+        self.client.post(url)
+        self.assertEqual(CorreoAgenda.objects.filter(reserva=self.reserva, evento=CorreoAgenda.Evento.CANCELACION).count(), 1)
 
     def test_admin_puede_eliminar_reserva_y_deja_rastro_en_auditoria(self):
         admin = crear_usuario_con_grupo(GRUPO_DESARROLLADORES, username='gestion-reservas')
@@ -1564,6 +1577,7 @@ class ReservaCrudTests(TestCase):
         self.assertEqual(self.reserva.id_abono.saldo_pagado, 14400)
         self.assertEqual(self.reserva.saldo_restante, 0)
 
+    @override_settings(PRODUCCION=False)
     def test_pago_total_confirma_la_cita_y_deja_saldo_cero(self):
         pagar = reverse('pagar_cita_cliente')
         response = self.client.get(pagar, {'cita': self.reserva.pk})
@@ -1578,6 +1592,8 @@ class ReservaCrudTests(TestCase):
         self.assertEqual(self.reserva.estado, 'confirmado')
         self.assertEqual(self.reserva.id_abono.valor, 18000)
         self.assertEqual(self.reserva.saldo_restante, 0)
+        aviso = CorreoAgenda.objects.get(reserva=self.reserva, evento=CorreoAgenda.Evento.TOTAL)
+        self.assertIn('$18.000,00 CLP', aviso.mensaje)
 
         self.client.force_login(self.cliente.usuario)
         self.assertContains(self.client.get(pagar), 'No tienes citas disponibles para pagar.')
@@ -1736,6 +1752,9 @@ class ReservaCrudTests(TestCase):
         self.assertEqual(self.client.post(webhook, headers=encabezados).status_code, 200)
         self.reserva.refresh_from_db()
         self.assertEqual(self.reserva.id_abono_id, abono_id)
+        aviso = CorreoAgenda.objects.get(reserva=self.reserva, evento=CorreoAgenda.Evento.ABONO)
+        self.assertIn('$3.600,00 CLP', aviso.mensaje)
+        self.assertIn('$14.400,00 CLP', aviso.mensaje)
 
     @override_settings(
         MERCADO_PAGO_ACTIVO=True,
@@ -1832,6 +1851,9 @@ class ReservaCrudTests(TestCase):
         self.assertEqual(checkout.pago_mercado_pago, '2345')
         self.assertEqual(self.reserva.id_abono.saldo_pagado, 19200)
         self.assertEqual(self.reserva.saldo_restante, 0)
+        aviso = CorreoAgenda.objects.get(reserva=self.reserva, evento=CorreoAgenda.Evento.SALDO)
+        self.assertIn('$19.200,00 CLP', aviso.mensaje)
+        self.assertIn('totalmente pagada', aviso.mensaje)
         self.assertNotContains(self.client.get(mis_citas), 'Pagar saldo')
         api.reset_mock()
         self.assertRedirects(self.client.post(pagar, datos), pagar)
@@ -2405,11 +2427,12 @@ class AdminLiveDataTests(TestCase):
         self.assertEqual(graficos[1]['filas'][0]['cantidad'], 1)
         self.assertTrue(graficos[3]['hay_datos'])
 
-    def test_notificaciones_muestran_aviso_de_implementacion_futura(self):
+    def test_notificaciones_muestran_el_estado_de_envio_de_las_citas(self):
+        correos.encolar_cita(self.reserva, correos.Evento.RESERVA, inmediato=False)
         response = self.client.get(reverse('notificaciones_admin'))
 
-        self.assertContains(response, 'Las notificaciones se implementarán en el futuro.')
-        self.assertNotContains(response, 'configuracion_admin')
+        self.assertContains(response, 'Reserva creada')
+        self.assertContains(response, 'Pendiente')
 
 
 class AdminLoginRedirectTests(TestCase):
@@ -2427,6 +2450,15 @@ class AdminLoginRedirectTests(TestCase):
         })
 
         self.assertRedirects(response, reverse('agendar_cita_admin'))
+        self.assertTrue(self.client.session.get_expire_at_browser_close())
+
+    def test_equipo_puede_recordar_sesion_durante_14_dias(self):
+        respuesta = self.client.post(reverse('login'), {
+            'nombre': self.admin.username, 'password': 'test-password', 'recordar_sesion': 'on',
+        })
+        self.assertRedirects(respuesta, reverse('agendar_cita_admin'))
+        self.assertEqual(int(respuesta.cookies['sessionid']['max-age']), 14 * 24 * 60 * 60)
+        self.assertFalse(self.client.session.get_expire_at_browser_close())
 
     def test_login_admin_rechaza_usuario_sin_permisos(self):
         get_user_model().objects.create_user(
@@ -2785,6 +2817,9 @@ class ClienteAccountTests(TestCase):
         self.assertTrue(self.client.session.get_expire_at_browser_close())
         self.assertEqual(response.cookies['sessionid']['max-age'], '')
         self.assertEqual(Reserva.objects.get().id_cliente, cliente)
+        aviso = CorreoAgenda.objects.get(cliente=cliente, evento=CorreoAgenda.Evento.RESERVA)
+        for dato in ('Manicure', 'Profesional', '15/01/2027', '10:00', '$18.000,00 CLP'):
+            self.assertIn(dato, aviso.mensaje)
 
     @override_settings(SESSION_COOKIE_AGE=86400)
     def test_primera_reserva_permite_recordar_sesion_al_verificar(self):
@@ -3355,6 +3390,192 @@ class PermisosEquipoTests(TestCase):
         self.assertEqual(respuesta.status_code, 200)
         self.assertIn('nivel_acceso', respuesta.context['form'].errors)
         self.assertFalse(personal.usuario.groups.filter(name=GRUPO_DUENA).exists())
+
+
+@override_settings(PRODUCCION=False, CORREOS_RECORDATORIO_HORAS=24, CORREOS_TAREA_TOKEN='token-pruebas')
+class CorreosAgendaTests(TestCase):
+    def setUp(self):
+        personal = Personal.objects.create(
+            nombre='Profesional de correo', años_experiencia=2, id_rol=Rol.objects.create(nombre_rol='Especialista'),
+        )
+        asignacion = ServicioPersonal.objects.create(
+            id_personal=personal, id_servicio=Servicio.objects.create(nombre_s='Manicure'),
+            precio=16000, duracion_aproximada=60,
+        )
+        self.inicio = timezone.localtime().replace(minute=0, second=0, microsecond=0) + timedelta(days=1, hours=2)
+        self.reserva = Reserva.objects.create(
+            id_cliente=Cliente.objects.create(nombre_c='Cliente', telefono='+56912345678', correo='cliente@example.invalid'),
+            id_personal=personal, id_personal_servicio=asignacion, fecha=self.inicio.date(), hora=self.inicio.time(),
+        )
+
+    def test_recordatorio_una_vez_dentro_de_24_horas_y_no_para_citas_canceladas(self):
+        correos.encolar_cita(self.reserva, correos.Evento.RESERVA, inmediato=False)
+        with patch('agenda.correos.timezone.now', return_value=self.inicio - timedelta(hours=25)):
+            correos.procesar_correos()
+        self.assertFalse(CorreoAgenda.objects.filter(evento=CorreoAgenda.Evento.RECORDATORIO).exists())
+        fecha_ejecucion = self.inicio - timedelta(hours=23)
+        with patch('agenda.correos.timezone.now', return_value=fecha_ejecucion):
+            self.assertEqual(correos.procesar_correos(), 1)
+            self.assertEqual(correos.procesar_correos(), 0)
+        aviso = CorreoAgenda.objects.get(evento=CorreoAgenda.Evento.RECORDATORIO)
+        self.assertEqual(aviso.estado, CorreoAgenda.Estado.ENVIADO)
+        self.assertEqual(mail.outbox[-1].to, [self.reserva.id_cliente.correo])
+        self.assertIn('Manicure', mail.outbox[-1].body)
+
+        self.reserva.hora = (self.inicio + timedelta(minutes=20)).time()
+        self.reserva.save(update_fields=['hora'])
+        self.reserva.estado = 'cancelado'
+        self.reserva.save(update_fields=['estado'])
+        with patch('agenda.correos.timezone.now', return_value=fecha_ejecucion):
+            self.assertEqual(correos.procesar_correos(), 0)
+        self.assertEqual(CorreoAgenda.objects.filter(evento=CorreoAgenda.Evento.RECORDATORIO).count(), 1)
+
+    def test_fallo_del_proveedor_conserva_la_notificacion_y_permite_reintentar(self):
+        correos.encolar_cita(self.reserva, correos.Evento.RESERVA, inmediato=False)
+        correo = CorreoAgenda.objects.get()
+        with patch('agenda.correos._enviar', side_effect=TimeoutError):
+            self.assertFalse(correos.procesar_correo(correo.pk))
+        correo.refresh_from_db()
+        self.assertEqual(correo.estado, CorreoAgenda.Estado.PENDIENTE)
+        self.assertEqual(correo.intentos, 1)
+        CorreoAgenda.objects.filter(pk=correo.pk).update(proximo_intento=timezone.now())
+        self.assertTrue(correos.procesar_correo(correo.pk))
+        self.assertFalse(correos.procesar_correo(correo.pk))
+
+    def test_procesamiento_programado_requiere_token(self):
+        url = reverse('ejecutar_correos_programados')
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertEqual(self.client.post(url).status_code, 403)
+        self.assertEqual(self.client.post(url, HTTP_AUTHORIZATION='Bearer incorrecto').status_code, 403)
+        self.assertEqual(self.client.post(url, HTTP_AUTHORIZATION='Bearer token-pruebas').json(), {'enviados': 0})
+
+    @override_settings(PRODUCCION=True, GMAIL_CLIENT_ID='cliente-oauth', GMAIL_CLIENT_SECRET='clave-oauth',
+                       GMAIL_REFRESH_TOKEN='token-de-renovacion', GMAIL_REMITENTE='rg@example.invalid')
+    @patch('agenda.correos._post_https')
+    def test_gmail_renueva_token_y_envia_mensaje_mime_por_https(self, post_https):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        post_https.side_effect = [
+            (200, b'{"access_token":"primero","expires_in":3600}'), (401, b''),
+            (200, b'{"access_token":"renovado","expires_in":3600}'), (200, b''), (200, b''),
+        ]
+        clave = uuid4()
+        self.assertTrue(correos._enviar('Prueba', 'Confirmación', 'cliente@example.invalid', clave))
+        self.assertTrue(correos._enviar('Prueba', 'Confirmación', 'cliente@example.invalid', uuid4()))
+        primera, expirada, renovacion, envio, reutilizada = [llamada.args for llamada in post_https.call_args_list]
+        self.assertEqual(primera[:2], ('oauth2.googleapis.com', '/token'))
+        self.assertEqual(renovacion, primera)
+        self.assertIn('grant_type=refresh_token', primera[2])
+        self.assertEqual(expirada[3]['Authorization'], 'Bearer primero')
+        self.assertEqual(envio[:2], ('gmail.googleapis.com', '/gmail/v1/users/me/messages/send'))
+        self.assertEqual(envio[3]['Authorization'], 'Bearer renovado')
+        self.assertEqual(reutilizada[3]['Authorization'], 'Bearer renovado')
+        mensaje = BytesParser(policy=policy.default).parsebytes(base64.urlsafe_b64decode(json.loads(envio[2])['raw']))
+        self.assertEqual(mensaje['To'], 'cliente@example.invalid')
+        self.assertEqual(mensaje['From'], 'RG Beauty <rg@example.invalid>')
+        self.assertEqual(mensaje['Message-ID'], f'<{clave}@example.invalid>')
+        self.assertEqual(mensaje.get_content().strip(), 'Confirmación')
+
+    @override_settings(PRODUCCION=True, GMAIL_CLIENT_ID='cliente-oauth', GMAIL_CLIENT_SECRET='clave-oauth',
+                       GMAIL_REFRESH_TOKEN='token-de-renovacion', GMAIL_REMITENTE='rg@example.invalid')
+    @patch('agenda.correos._token_gmail', return_value='token-de-acceso')
+    @patch('agenda.correos._post_https', side_effect=TimeoutError)
+    def test_reserva_solo_encola_y_el_envio_incierto_no_se_repite(self, post_https, _token_gmail):
+        with self.captureOnCommitCallbacks(execute=True):
+            correos.encolar_cita(self.reserva, correos.Evento.RESERVA)
+        post_https.assert_not_called()
+        aviso = CorreoAgenda.objects.get()
+        self.assertFalse(correos.procesar_correo(aviso.pk))
+        self.assertFalse(correos.procesar_correo(aviso.pk))
+        post_https.assert_called_once()
+        aviso.refresh_from_db()
+        self.assertEqual(aviso.estado, CorreoAgenda.Estado.INCIERTO)
+
+    def test_admin_configura_eventos_horas_e_historial(self):
+        admin = crear_usuario_con_grupo(GRUPO_DUENA, username='admin-correo')
+        self.client.force_login(admin)
+        url = reverse('configuracion_admin')
+        self.assertContains(self.client.get(url), 'Notificaciones por correo')
+        respuesta = self.client.post(url, {
+            'accion': 'correos', 'activa': 'on', 'eventos': [CorreoAgenda.Evento.RECORDATORIO], 'horas_recordatorio': 6,
+        })
+        self.assertRedirects(respuesta, url)
+        preferencias = ConfiguracionCorreos.actual()
+        self.assertEqual((preferencias.eventos, preferencias.horas_recordatorio), (['recordatorio'], 6))
+        correos.encolar_cita(self.reserva, correos.Evento.RESERVA)
+        self.assertEqual(CorreoAgenda.objects.count(), 0)
+        with patch('agenda.correos.timezone.now', return_value=self.inicio - timedelta(hours=7)):
+            self.assertEqual(correos.procesar_correos(), 0)
+        with patch('agenda.correos.timezone.now', return_value=self.inicio - timedelta(hours=5)):
+            self.assertEqual(correos.procesar_correos(), 1)
+        CorreoAgenda.objects.filter(evento=CorreoAgenda.Evento.RECORDATORIO).update(
+            enviado_en=timezone.now() - timedelta(days=1),
+        )
+        self.assertRedirects(self.client.post(url, {'accion': 'correos', 'horas_recordatorio': 6}), url)
+        self.assertFalse(ConfiguracionCorreos.actual().activa)
+        self.assertRedirects(self.client.post(url, {
+            'accion': 'probar_correo', 'destinatario': 'admin@example.invalid',
+        }), url)
+        self.assertEqual(mail.outbox[-1].to, ['admin@example.invalid'])
+        historial = self.client.get(reverse('notificaciones_admin'), {'estado': 'enviado'})
+        self.assertContains(historial, 'Correo de prueba')
+        self.assertEqual(historial.context['consumo_correos']['enviados'], 1)
+
+    def test_asistente_no_puede_configurar_ni_enviar_pruebas(self):
+        self.client.force_login(crear_usuario_con_grupo(GRUPO_ASISTENTES, username='asistente-correo'))
+        url = reverse('configuracion_admin')
+        self.assertEqual(self.client.post(url, {'accion': 'correos'}).status_code, 403)
+        self.assertEqual(self.client.post(url, {'accion': 'probar_correo'}).status_code, 403)
+        self.assertEqual(self.client.get(reverse('notificaciones_admin')).status_code, 403)
+        self.assertFalse(CorreoAgenda.objects.exists())
+
+
+@override_settings(PRODUCCION=False)
+class RecuperacionEquipoTests(TestCase):
+    def setUp(self):
+        self.asistente = crear_usuario_con_grupo(
+            GRUPO_ASISTENTES, username='asistente-recuperacion', email='asistente@example.invalid',
+            password='ClaveInicial!27',
+        )
+        self.profesional = get_user_model().objects.create_user(
+            username='profesional-recuperacion', email='profesional@example.invalid', password='ClaveInicial!27',
+        )
+        Personal.objects.create(
+            nombre='Profesional', id_rol=Rol.objects.create(nombre_rol='Especialista'),
+            años_experiencia=1, usuario=self.profesional,
+        )
+
+    def _solicitar(self, usuario):
+        with self.captureOnCommitCallbacks(execute=True):
+            respuesta = self.client.post(reverse('recuperar_clave'), {
+                'usuario': usuario.username, 'email': usuario.email,
+            })
+        self.assertRedirects(respuesta, reverse('recuperar_clave_enviada'))
+
+    def test_asistente_puede_recuperar_la_clave_una_sola_vez(self):
+        self._solicitar(self.asistente)
+        self._solicitar(self.asistente)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.asistente.email])
+        enlace = next(linea for linea in mail.outbox[0].body.splitlines() if '/confirmar/' in linea)
+        ruta = urlsplit(enlace).path
+        confirmar = self.client.get(ruta)
+        self.assertEqual(confirmar.status_code, 302)
+        nueva = 'NuevaClave!82'
+        respuesta = self.client.post(confirmar.url, {'new_password1': nueva, 'new_password2': nueva})
+        self.assertRedirects(respuesta, reverse('recuperar_clave_completa'))
+        self.assertContains(self.client.get(ruta), 'El enlace venció o ya fue usado.')
+        self.asistente.refresh_from_db()
+        self.assertTrue(self.asistente.check_password(nueva))
+
+    def test_solo_el_equipo_autorizado_recibe_la_recuperacion(self):
+        cliente = get_user_model().objects.create_user(
+            username='cliente-recuperacion', email='cliente@example.invalid', password='ClaveInicial!27',
+        )
+        Cliente.objects.create(nombre_c='Cliente', correo=cliente.email, usuario=cliente, telefono='+56912345678')
+        self._solicitar(cliente)
+        self._solicitar(self.profesional)
+        self.assertEqual([mensaje.to for mensaje in mail.outbox], [[self.profesional.email]])
 
 
 class PasswordRequirementsTests(TestCase):

@@ -15,6 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .models import PagoAbono, PagoSaldoMercadoPago, Reserva
+from . import correos
 
 logger = logging.getLogger(__name__)
 
@@ -185,6 +186,7 @@ def verificar_pago(pago_id):
         if reserva.estado != 'cancelado':
             reserva.estado = 'confirmado'
         reserva.save(update_fields=['id_abono', 'estado'])
+        correos.encolar_pago(reserva)
 
 
 def _registrar_saldo(referencia, importe, pago_id):
@@ -204,3 +206,7 @@ def _registrar_saldo(referencia, importe, pago_id):
         checkout.save(update_fields=['pago_mercado_pago'])
         abono.saldo_pagado += checkout.saldo
         abono.save(update_fields=['saldo_pagado'])
+        reserva = Reserva.objects.filter(id_abono_id=abono.pk).first()
+        if reserva:
+            reserva.id_abono = abono
+            correos.encolar_pago(reserva, saldo=True, monto=importe)

@@ -24,9 +24,10 @@ from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare
 from django.utils.http import url_has_allowed_host_and_scheme
 from .models import *
-from . import mercado_pago, sms
+from . import correos, mercado_pago, sms
 from .permisos import (
     GRUPOS_ACCESO, es_admin, es_duena, es_personal, es_profesional, grupo_acceso,
     puede_asignar_duena, puede_gestionar_citas,
@@ -211,8 +212,10 @@ def _pagar_saldo_cliente(request, reserva):
 
     abono = reserva.id_abono
     if abono.simulado:
-        abono.saldo_pagado += reserva.saldo_restante
+        importe = reserva.saldo_restante
+        abono.saldo_pagado += importe
         abono.save(update_fields=['saldo_pagado'])
+        correos.encolar_pago(reserva, saldo=True, monto=importe)
         messages.success(request, 'El saldo de tu cita quedó pagado.')
         return redirect('ver_citas_cliente')
 
@@ -289,6 +292,7 @@ def pagar_cita_cliente(request, pk=None):
             reserva.save(update_fields=[
                 'precio_acordado', 'porcentaje_abono_acordado', 'modalidad_pago', 'id_abono', 'estado',
             ])
+            correos.encolar_pago(reserva)
         messages.success(request, 'Tu cita ha sido confirmada.')
         return redirect('ver_citas_cliente')
 
@@ -376,11 +380,14 @@ def _reagendar_reserva_cliente(request, reserva):
             if not reserva.gestionable_por_cliente:
                 messages.error(request, 'Esta cita ya no se puede reagendar.')
                 return redirect('ver_citas_cliente')
+            horario_anterior = (reserva.fecha, reserva.hora)
             form = ReagendarReservaForm(request.POST, instance=reserva)
             if form.is_valid() and _validar_horario_al_guardar(
                 form, reserva.id_personal_servicio, reserva.fecha, reserva.hora, reserva,
             ):
                 reserva.save(update_fields=['fecha', 'hora'])
+                if (reserva.fecha, reserva.hora) != horario_anterior:
+                    correos.encolar_cita(reserva, correos.Evento.REAGENDAMIENTO)
                 messages.success(request, 'Tu cita ha sido reagendada.')
                 return redirect('ver_citas_cliente')
     elif request.method == 'GET':
@@ -431,7 +438,8 @@ def reserva_editar(request, pk):
             if not gestion and reserva.id_personal_id != personal_autorizado:
                 return render(request, 'acceso_denegado.html', status=403)
             horario_anterior = (reserva.fecha, reserva.hora, reserva.id_personal_servicio_id)
-            activar_reserva = reserva.estado == 'cancelado'
+            estado_anterior = reserva.estado
+            activar_reserva = estado_anterior == 'cancelado'
             form = form_class(
                 request.POST, instance=reserva, cliente=reserva.id_cliente,
                 personal_id=personal_autorizado,
@@ -447,7 +455,8 @@ def reserva_editar(request, pk):
                     return render(request, 'reserva_admin_form.html', {
                         'form': form, 'reserva': reserva, 'es_admin': gestion,
                     })
-                if acceso_completo and reserva.estado == 'confirmado' and not reserva.id_abono_id:
+                nuevo_abono = acceso_completo and reserva.estado == 'confirmado' and not reserva.id_abono_id
+                if nuevo_abono:
                     reserva.fijar_condiciones_pago()
                     reserva.id_abono = PagoAbono.objects.create(
                         valor=reserva.importe_pago_solicitado,
@@ -457,6 +466,12 @@ def reserva_editar(request, pk):
                     reserva.estado = 'confirmado'
                 reserva.save()
                 form.save_m2m()
+                if reserva.estado == 'cancelado' and estado_anterior != 'cancelado':
+                    correos.encolar_cita(reserva, correos.Evento.CANCELACION)
+                elif reserva.estado != 'cancelado' and (horario_nuevo != horario_anterior or activar_reserva):
+                    correos.encolar_cita(reserva, correos.Evento.REAGENDAMIENTO)
+                if nuevo_abono:
+                    correos.encolar_pago(reserva)
                 registrar_accion(request.user, f'Se actualizó la reserva #{reserva.pk}.')
                 messages.success(request, 'La reserva se actualizó correctamente.')
                 return redirect('reserva_detalle', pk=reserva.pk)
@@ -494,6 +509,7 @@ def reserva_eliminar(request, pk):
             if reserva.gestionable_por_cliente:
                 reserva.estado = 'cancelado'
                 reserva.save(update_fields=['estado'])
+                correos.encolar_cita(reserva, correos.Evento.CANCELACION)
                 aviso = 'Tu cita ha sido cancelada.'
                 if reserva.id_abono_id and not reserva.id_abono.simulado:
                     aviso += ' El equipo gestionará el reembolso de tu pago en 2 a 3 días.'
@@ -508,9 +524,12 @@ def reserva_eliminar(request, pk):
     if request.method != 'POST':
         return HttpResponseNotAllowed(['GET', 'POST'])
 
-    reserva_id = reserva.pk
-    reserva.delete()
-    registrar_accion(request.user, f'Se eliminó la reserva #{reserva_id}.')
+    with transaction.atomic():
+        reserva = get_object_or_404(Reserva.objects.select_for_update(), pk=pk)
+        if reserva.estado != 'cancelado' and reserva.gestionable_por_cliente:
+            correos.encolar_cita(reserva, correos.Evento.CANCELACION)
+        reserva.delete()
+        registrar_accion(request.user, f'Se eliminó la reserva #{pk}.')
     messages.success(request, 'La reserva se eliminó correctamente.')
     return redirect('agendar_cita_admin')
 
@@ -605,6 +624,7 @@ def _guardar_cita_cliente(request, form, cliente=None, *, recordar_sesion=False)
         reserva.id_personal = reserva.id_personal_servicio.id_personal
         reserva.save()
         form.save_m2m()
+        correos.encolar_cita(reserva, correos.Evento.RESERVA)
 
     if gestion:
         registrar_accion(request.user, f'Se creó la reserva #{reserva.pk}.')
@@ -789,7 +809,8 @@ def vista_administracion(request):
     })
 
 
-def _mostrar_configuracion(request, form_bloqueo=None, form_abono=None, form_respaldo=None):
+def _mostrar_configuracion(request, form_bloqueo=None, form_abono=None, form_respaldo=None,
+                           form_correos=None, form_correo_prueba=None):
     bloqueos = BloqueoAgenda.objects.filter(dia_id__gte=timezone.localdate()).select_related('personal').order_by(
         'dia_id', 'desde', 'pk',
     )
@@ -818,6 +839,14 @@ def _mostrar_configuracion(request, form_bloqueo=None, form_abono=None, form_res
         ),
         'bloqueos': Paginator(bloqueos, 10).get_page(request.GET.get('page')),
         'puede_descargar_respaldo': acceso_respaldo,
+        'form_correos': form_correos if form_correos is not None else ConfiguracionCorreosForm(
+            instance=ConfiguracionCorreos.actual(),
+        ),
+        'form_correo_prueba': form_correo_prueba if form_correo_prueba is not None else CorreoPruebaForm(
+            initial={'destinatario': request.user.email},
+        ),
+        'correo_disponible': correos.correo_disponible(),
+        'consumo_correos': correos.consumo_diario(),
         **contexto_respaldo,
     })
 
@@ -845,8 +874,13 @@ def _actualizar_abono(request, destino):
 def configuracion_admin(request):
     if request.method == 'GET':
         return _mostrar_configuracion(request)
-    if request.POST.get('accion') == 'abono':
+    accion = request.POST.get('accion')
+    if accion == 'abono':
         return _actualizar_abono(request, 'configuracion_admin')
+    if accion == 'correos':
+        return _actualizar_correos(request)
+    if accion == 'probar_correo':
+        return _probar_correo(request)
     if request.POST.get('fecha_fin') and not es_duena(request.user):
         return render(request, 'acceso_denegado.html', status=403)
 
@@ -854,6 +888,33 @@ def configuracion_admin(request):
     if form.is_valid() and _guardar_bloqueos(request, form):
         return redirect('configuracion_admin')
     return _mostrar_configuracion(request, form_bloqueo=form)
+
+
+def _actualizar_correos(request):
+    form = ConfiguracionCorreosForm(request.POST, instance=ConfiguracionCorreos.actual())
+    if not form.is_valid():
+        return _mostrar_configuracion(request, form_correos=form)
+    with transaction.atomic():
+        _, creado = ConfiguracionCorreos.objects.update_or_create(pk=1, defaults=form.cleaned_data)
+        if creado or form.changed_data:
+            registrar_accion(request.user, 'Se guardó la configuración de correos de citas.')
+    messages.success(request, 'Configuración de correos guardada.')
+    return redirect('configuracion_admin')
+
+
+def _probar_correo(request):
+    form = CorreoPruebaForm(request.POST)
+    valido = form.is_valid()
+    if not correos.correo_disponible():
+        form.add_error(None, 'Primero conecta el servicio de correo.')
+        valido = False
+    if not valido:
+        return _mostrar_configuracion(request, form_correo_prueba=form)
+    if correos.probar_correo(form.cleaned_data['destinatario']):
+        messages.success(request, 'El servicio de correo aceptó el envío de prueba.')
+    else:
+        messages.error(request, 'No se pudo confirmar el correo de prueba. Revisa el historial.')
+    return redirect('configuracion_admin')
 
 
 @never_cache
@@ -1388,6 +1449,7 @@ def profesional_crear(request):
                 personal = form.save(commit=False)
                 usuario = get_user_model().objects.create_user(
                     username=personal.nombre, password=form.cleaned_data['password'],
+                    email=form.cleaned_data['correo_acceso'],
                 )
                 nivel = form.cleaned_data.get('nivel_acceso')
                 if nivel:
@@ -1430,7 +1492,7 @@ def profesionales_editar(request, pk):
     opciones_formulario = {
         'instance': profesional, 'puede_otorgar_accesos': puede_otorgar_accesos,
         'puede_asignar_duena': permite_duena,
-        'initial': {'nivel_acceso': nivel_actual},
+        'initial': {'nivel_acceso': nivel_actual, 'correo_acceso': usuario.email if usuario else ''},
     }
     if request.method == 'POST':
         form = PersonalUpdateForm(request.POST, **opciones_formulario)
@@ -1440,6 +1502,10 @@ def profesionales_editar(request, pk):
                 if usuario and 'nombre' in form.changed_data:
                     usuario.username = profesional.nombre
                     usuario.save(update_fields=['username'])
+                if usuario and 'correo_acceso' in request.POST and 'correo_acceso' in form.changed_data:
+                    usuario.email = form.cleaned_data['correo_acceso']
+                    usuario.save(update_fields=['email'])
+                    registrar_accion(request.user, f'Se actualizó el correo de recuperación de {usuario.get_username()}.')
                 if puede_otorgar_accesos and 'nivel_acceso' in request.POST and 'nivel_acceso' in form.changed_data:
                     nivel = form.cleaned_data['nivel_acceso']
                     usuario.groups.remove(*Group.objects.filter(name__in=GRUPOS_ACCESO))
@@ -1653,7 +1719,29 @@ def categoria_servicio_crear(request):
 @never_cache
 @requiere_rol(es_admin)
 def notificaciones_admin(request):
-    return render(request, 'notificaciones_admin.html')
+    estados = CorreoAgenda.Estado.choices
+    estado = request.GET.get('estado', '')
+    registros = CorreoAgenda.objects.order_by('-creado', '-pk')
+    if estado in CorreoAgenda.Estado.values:
+        registros = registros.filter(estado=estado)
+    return render(request, 'notificaciones_admin.html', {
+        'correos': Paginator(registros, 15).get_page(request.GET.get('page')),
+        'correo_disponible': correos.correo_disponible(),
+        'estados_correo': estados,
+        'estado_correo': estado,
+        'consumo_correos': correos.consumo_diario(),
+    })
+
+
+@csrf_exempt
+@require_POST
+def ejecutar_correos_programados(request):
+    token = settings.CORREOS_TAREA_TOKEN
+    if not token or not constant_time_compare(request.headers.get('Authorization', ''), f'Bearer {token}'):
+        return HttpResponse(status=403)
+    if not correos.correo_disponible():
+        return HttpResponse(status=503)
+    return JsonResponse({'enviados': correos.procesar_correos(limite=4)})
 
 @never_cache
 @requiere_rol(es_admin)
@@ -1738,6 +1826,7 @@ def login_view(request):
             user = authenticate(request, username=nombre, password=password)
             if user is not None and es_personal(user):
                 login(request, user)
+                request.session.set_expiry(settings.SESSION_COOKIE_AGE if form.cleaned_data['recordar_sesion'] else 0)
                 messages.success(request, 'Sesión iniciada correctamente.')
                 return redirect(destino or 'agendar_cita_admin')
             messages.error(
@@ -1951,6 +2040,7 @@ def eliminar_cuenta_cliente(request):
             cliente.usuario = None
             cliente.save(update_fields=['nombre_c', 'telefono', 'correo', 'usuario'])
             cliente.notificaciones.all().delete()
+            cliente.correoagenda_set.all().delete()
         else:
             cliente.delete()
         usuario.delete()

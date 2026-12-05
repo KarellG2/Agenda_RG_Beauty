@@ -16,7 +16,9 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import path
+from django.views.generic import TemplateView
 from agenda import views
+from agenda.recuperacion import ConfirmarRecuperacion, SolicitarRecuperacion
 
 
 urlpatterns = [
@@ -65,6 +67,7 @@ urlpatterns = [
 
     # NOTIFICACIONES
     path('notificaciones_admin/', views.notificaciones_admin, name='notificaciones_admin'),
+    path('tareas/correos/', views.ejecutar_correos_programados, name='ejecutar_correos_programados'),
 
     # AUDITORIA
     path('auditoria_admin/', views.auditoria_admin, name='auditoria_admin'),
@@ -73,6 +76,20 @@ urlpatterns = [
     path('acceso_denegado/', views.acceso_denegado, name='acceso_denegado'),
     path('acceso/', views.acceso, name='acceso'),
     path('login/', views.login_view, name='login'),
+    path('recuperar-clave/', SolicitarRecuperacion.as_view(), name='recuperar_clave'),
+    path('recuperar-clave/enviada/', TemplateView.as_view(
+        template_name='recuperar_clave_estado.html', extra_context={
+            'titulo_recuperacion': 'Revisa tu correo',
+            'mensaje_recuperacion': 'Si los datos coinciden con una cuenta del equipo, recibirás un enlace para cambiar tu contraseña.',
+        },
+    ), name='recuperar_clave_enviada'),
+    path('recuperar-clave/confirmar/<uidb64>/<token>/', ConfirmarRecuperacion.as_view(), name='recuperar_clave_confirmar'),
+    path('recuperar-clave/completa/', TemplateView.as_view(
+        template_name='recuperar_clave_estado.html', extra_context={
+            'titulo_recuperacion': 'Contraseña actualizada',
+            'mensaje_recuperacion': 'Ya puedes iniciar sesión con tu nueva contraseña.',
+        },
+    ), name='recuperar_clave_completa'),
     path('logout/', views.logout_view, name='logout'),
     path('login_cliente/', views.login_cliente, name='login_cliente'),
     path('codigo_verificacion/', views.verificar_codigo, name='verificar_codigo'),

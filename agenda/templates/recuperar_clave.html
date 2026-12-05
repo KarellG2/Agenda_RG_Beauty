@@ -1,0 +1,12 @@
+{% extends "forms/login_base.html" %}
+
+{% block title %}Recuperar contraseña | RG Beauty{% endblock %}
+{% block login_titulo %}Recuperar contraseña{% endblock %}
+{% block login_url %}{% url 'recuperar_clave' %}{% endblock %}
+{% block login_campos %}
+    {% for campo in form %}
+        <div class="auth-field">{{ campo.label_tag }}{{ campo }}{{ campo.errors }}</div>
+    {% endfor %}
+{% endblock %}
+{% block login_boton %}Enviar enlace{% endblock %}
+{% block login_alternativa %}<a href="{% url 'login' %}">Volver a iniciar sesión</a>{% endblock %}

@@ -20,6 +20,7 @@
 
         <div class="access-opciones auth-login">
             <h1 id="login-title">{% block login_titulo %}{% endblock %}</h1>
+            {% block login_form %}
             <form method="post" action="{% block login_url %}{% endblock %}" class="auth-form">
                 {% csrf_token %}
                 <input type="hidden" name="next" value="{{ next }}">
@@ -50,6 +51,7 @@
                 <button type="submit" class="primary-btn auth-submit">{% block login_boton %}Iniciar sesión{% endblock %}</button>
                 {% block login_acciones %}{% endblock %}
             </form>
+            {% endblock %}
             <p class="access-reserva">{% block login_alternativa %}{% endblock %}</p>
         </div>
     </section>

@@ -2,7 +2,7 @@
 {% load static %}
 
 {% block title %}Configuración | RG Beauty{% endblock %}
-{% block page_styles %}<link rel="stylesheet" href="{% static 'configuracion-admin.css' %}?v=5">{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{% static 'configuracion-admin.css' %}?v=6">{% endblock %}
 {% block topbar %}{% include "admin_navbar.html" with active_page="configuracion" %}{% endblock %}
 
 {% block content %}
@@ -14,6 +14,7 @@
     <div class="configuracion-grid">
         <div class="configuracion-columna">
             {% include "includes/bloqueos_agenda.html" with ruta_crear="configuracion_admin" ruta_quitar="quitar_bloqueo_agenda" %}
+            {% include "includes/configuracion_correos.html" %}
         </div>
 
         <div class="configuracion-columna">
