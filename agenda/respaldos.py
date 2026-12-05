@@ -14,10 +14,11 @@ from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
 from .models import BloqueoAgenda, DiaAgenda, PagoSaldoMercadoPago, ProgramacionRespaldo, RespaldoProgramado
+from .permisos import es_admin
 
 
 def puede_descargar_respaldo(usuario):
-    return usuario.is_authenticated and usuario.is_active and usuario.is_staff and usuario.is_superuser
+    return es_admin(usuario)
 
 
 def contexto_respaldo_navegador(request):

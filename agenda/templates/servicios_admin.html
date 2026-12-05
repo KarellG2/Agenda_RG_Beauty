@@ -68,7 +68,7 @@
                                 <td class="admin-table-action-cell">
                                     <div class="admin-table-actions">
                                         <a class="btn-outline" href="{% url 'servicio_editar' servicio.pk %}">Editar</a>
-                                        {% if user.is_staff %}
+                                        {% if acceso_admin %}
                                             <a class="btn-outline" href="{% url 'servicio_eliminar' servicio.pk %}">Eliminar</a>
                                         {% endif %}
                                     </div>

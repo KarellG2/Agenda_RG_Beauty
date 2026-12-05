@@ -14,6 +14,7 @@
     <header class="agenda-header">
         <p class="agenda-eyebrow">Gestión de citas</p>
         <h1>Agenda</h1>
+        {% if acceso_gestion %}<a class="btn-outline" href="{% url 'agendar_cita' %}">Nueva cita</a>{% endif %}
         <!-- <p>Horarios y estados actualizados desde las mismas citas que aparecen en la vista cliente.</p> -->
     </header>
 
@@ -153,14 +154,14 @@
                                 <p>Pago completo</p>
                             {% endif %}
                         {% endif %}
-                        {% if user.is_staff and reserva.estado == 'cancelado' and reserva.id_abono_id and not reserva.id_abono.simulado %}
+                        {% if acceso_gestion and reserva.estado == 'cancelado' and reserva.id_abono_id and not reserva.id_abono.simulado %}
                             <p>Cita cancelada con pago. Revisar reembolso.</p>
                         {% endif %}
                     </div>
                     <div class="appointment-actions">
                         <a class="btn-outline" href="{% url 'reserva_detalle' reserva.pk %}">Detalle</a>
                         <a class="btn-outline" href="{% url 'reserva_editar' reserva.pk %}">Editar</a>
-                        {% if user.is_staff %}
+                        {% if acceso_admin %}
                             <a class="btn-outline appointment-delete" href="{% url 'reserva_eliminar' reserva.pk %}">Eliminar</a>
                         {% endif %}
                     </div>

@@ -68,6 +68,7 @@ class DiaAgenda(models.Model):
 class BloqueoAgenda(models.Model):
     id = models.AutoField(primary_key=True)
     dia = models.ForeignKey(DiaAgenda, on_delete=models.PROTECT)
+    personal = models.ForeignKey('Personal', on_delete=models.CASCADE, null=True, blank=True)
     desde = models.TimeField(null=True, blank=True)
     hasta = models.TimeField(null=True, blank=True)
     motivo = models.CharField(max_length=120, blank=True)

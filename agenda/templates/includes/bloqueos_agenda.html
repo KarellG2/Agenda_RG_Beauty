@@ -1,0 +1,67 @@
+<section class="admin-card configuracion-card" aria-labelledby="titulo-bloquear">
+    <h2 id="titulo-bloquear">Bloquear agenda</h2>
+    {% if solo_propio %}
+        <p>Si ya tienes una cita, reagéndala antes de bloquear ese horario.</p>
+    {% else %}
+        <p>Para todo el local. Las citas agendadas se mantienen.</p>
+    {% endif %}
+    <form class="configuracion-form" method="post" action="{% url ruta_crear %}">
+        {% csrf_token %}
+        <input type="hidden" name="accion" value="bloquear">
+        {{ form_bloqueo.non_field_errors }}
+        {% if permite_rango_bloqueo %}
+            <div id="configuracion-rango-control" hidden>
+                <label class="configuracion-interruptor">
+                    <input id="configuracion-rango" type="checkbox" aria-controls="configuracion-fecha-fin">
+                    Bloquear varios días
+                </label>
+            </div>
+        {% endif %}
+        <div class="configuracion-campos{% if not permite_rango_bloqueo %} configuracion-fecha-unica{% endif %}" id="configuracion-fechas">
+            {% include "includes/campo_reserva.html" with campo=form_bloqueo.fecha %}
+            {% if permite_rango_bloqueo %}
+                <div id="configuracion-fecha-fin">
+                    {% include "includes/campo_reserva.html" with campo=form_bloqueo.fecha_fin %}
+                </div>
+            {% endif %}
+        </div>
+        <details class="configuracion-opciones" id="configuracion-opciones"
+                 {% if form_bloqueo.tipo.value == 'horas' or form_bloqueo.motivo.value or form_bloqueo.tipo.errors or form_bloqueo.desde.errors or form_bloqueo.hasta.errors or form_bloqueo.motivo.errors %}open{% endif %}>
+            <summary>Horario y motivo</summary>
+            <div class="configuracion-opciones-campos">
+                {% include "includes/campo_reserva.html" with campo=form_bloqueo.tipo %}
+                <div class="configuracion-campos" id="configuracion-horas">
+                    {% include "includes/campo_reserva.html" with campo=form_bloqueo.desde %}
+                    {% include "includes/campo_reserva.html" with campo=form_bloqueo.hasta %}
+                </div>
+                {% include "includes/campo_reserva.html" with campo=form_bloqueo.motivo %}
+            </div>
+        </details>
+        <button class="primary-btn" type="submit">Guardar bloqueo</button>
+    </form>
+</section>
+
+<section class="admin-card configuracion-card" aria-labelledby="titulo-bloqueos">
+    <h2 id="titulo-bloqueos">Bloqueos programados</h2>
+    {% if bloqueos %}
+        <ul class="configuracion-bloqueos">
+            {% for bloqueo in bloqueos %}
+                <li>
+                    <div>
+                        <strong>{{ bloqueo.dia_id|date:'l, j \d\e F \d\e Y'|capfirst }}</strong>
+                        <span>{% if bloqueo.desde is not None %}{{ bloqueo.desde|time:'H:i' }} a {{ bloqueo.hasta|time:'H:i' }}{% else %}Todo el día{% endif %}</span>
+                        {% if not solo_propio %}<span>{{ bloqueo.personal|default:"Todo el local" }}</span>{% endif %}
+                        {% if bloqueo.motivo %}<span>{{ bloqueo.motivo }}</span>{% endif %}
+                    </div>
+                    <form method="post" action="{% url ruta_quitar bloqueo.pk %}">
+                        {% csrf_token %}
+                        <button class="btn-outline" type="submit" aria-label="Quitar bloqueo del {{ bloqueo }}">Quitar bloqueo</button>
+                    </form>
+                </li>
+            {% endfor %}
+        </ul>
+        {% include "includes/paginacion_tabla.html" with pagina=bloqueos etiqueta="Páginas de bloqueos" %}
+    {% else %}
+        <p class="configuracion-vacio">No hay bloqueos programados.</p>
+    {% endif %}
+</section>

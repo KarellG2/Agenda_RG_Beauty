@@ -1,0 +1,20 @@
+{% extends "base_template.html" %}
+{% load static %}
+
+{% block title %}Mi disponibilidad | RG Beauty{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{% static 'configuracion-admin.css' %}?v=5">{% endblock %}
+{% block topbar %}{% include "admin_navbar.html" with active_page="disponibilidad" %}{% endblock %}
+
+{% block content %}
+<div class="admin-section-page configuracion-page">
+    <header class="agenda-header">
+        <h1>Mi disponibilidad</h1>
+    </header>
+    <div class="configuracion-grid">
+        <div class="configuracion-columna">
+            {% include "includes/bloqueos_agenda.html" with solo_propio=True ruta_crear="mi_disponibilidad" ruta_quitar="quitar_mi_bloqueo" %}
+        </div>
+    </div>
+</div>
+<script src="{% static 'configuracion-admin.js' %}?v=4" defer></script>
+{% endblock %}

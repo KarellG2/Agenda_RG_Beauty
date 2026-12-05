@@ -56,6 +56,14 @@ Vincula un Android con SIM a tu cuenta de TextBee y prueba el envío a un númer
 El código verifica el acceso de clientes, la primera reserva y el cambio de celular desde **Mi cuenta**. Dura cinco minutos y admite hasta cinco intentos. El reenvío tiene una pausa de un minuto y un máximo de cinco envíos por celular por hora. `TEXTBEE_LIMITE_DIARIO` permite ajustar el límite global de solicitudes de envío, que comienza en 45 por día. Las pruebas de Django simulan TextBee.
 
 Para probar manualmente en VS Code, usa cuentas ficticias y configura `DJANGO_DEBUG=True` y `SMS_MODO_CONSOLA=True` en tu `.env` local. Inicia o reinicia `python manage.py runserver`. Al solicitar el código, búscalo en la terminal donde corre Django e ingrésalo en la página. Render usa TextBee con `TEXTBEE_API_KEY` y la opción de consola se desactiva en producción.
+
+### Permisos del equipo
+
+Los grupos **Dueña** y **Desarrolladores** tienen acceso completo al panel de RG Beauty, incluida Configuración, Auditoría y respaldos. Pueden asignar el nivel de acceso desde **Profesionales → Editar → Permisos en el sistema**. El superusuario también puede asignarlo desde **Usuarios → Grupos** en la administración de Django. Usa las cuentas individuales de Alonso, Sofía y Karell en el grupo **Desarrolladores**.
+
+Los **Asistentes** pueden gestionar reservas y actualizar datos de contacto, con el número de acceso por SMS reservado a la cuenta del cliente y a los grupos con acceso completo. El personal con el permiso anterior de administración, sin grupo asignado, tiene acceso de asistente hasta recibir su nuevo grupo. Cada profesional ve su agenda y puede bloquear o liberar sus propias horas desde **Mi disponibilidad**.
+
+Asigna a Romina el grupo **Dueña** para habilitar **Bloquear varios días** en Configuración. Los profesionales crean bloqueos de un día completo o de algunas horas de un mismo día en **Mi disponibilidad**.
 - Render Free suspende el servicio tras un periodo sin tráfico y su base de datos gratuita vence a los 30 días. Guarda un respaldo con `pg_dump` y la URL externa antes del vencimiento. Mantén los archivos de respaldo y las credenciales fuera del repositorio.
 
 ### Respaldo desde el panel

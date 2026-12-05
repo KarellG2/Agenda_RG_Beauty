@@ -16,6 +16,7 @@ from django.contrib.auth import (
     update_session_auth_hash,
 )
 from django.contrib.auth.decorators import user_passes_test
+from django.contrib.auth.models import Group
 from django.core.management import CommandError
 from django.db.models import Case, Count, Exists, F, Max, Min, OuterRef, Q, Value, When
 from django.db.models.functions import ExtractWeekDay
@@ -26,6 +27,10 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from .models import *
 from . import mercado_pago, sms
+from .permisos import (
+    GRUPOS_ACCESO, es_admin, es_duena, es_personal, es_profesional, grupo_acceso,
+    puede_asignar_duena, puede_gestionar_citas,
+)
 from .respaldos import almacenamiento_respaldos, escribir_respaldo, puede_descargar_respaldo
 from .utility import registrar_accion
 from django.views.decorators.cache import never_cache
@@ -36,39 +41,17 @@ from django.core.paginator import Paginator
 from functools import wraps
 from django.contrib.auth.views import redirect_to_login
 
-def es_admin(user):
-    return user.is_authenticated and user.is_staff
-
-def es_profesional(user):
-    return (
-        user.is_authenticated
-        and not user.is_staff
-        and Personal.objects.filter(usuario=user).exists()
-    )
-
-def es_staff(user):
-    return (
-        user.is_authenticated
-        and (
-            user.is_staff
-            or Personal.objects.filter(usuario=user).exists()
-        )
-    )
-
-def es_personal(user):
-    return es_admin(user) or es_profesional(user)
-
 def es_cliente(user):
     return (
-        user.is_authenticated
-        and not user.is_staff
+        user.is_authenticated and user.is_active
+        and not es_personal(user)
         and Cliente.objects.filter(usuario=user).exists()
     )
 
 # IA
 def es_usuario_reservas(user):
     # Usuarios que pueden ver la colección general de reservas: administradores y clientes.
-    return es_admin(user) or es_cliente(user)
+    return puede_gestionar_citas(user) or es_cliente(user)
 
 def es_usuario_reserva(user):
     # Usuarios autorizados para entrar al detalle o edición de una reserva individual.
@@ -173,7 +156,7 @@ def ver_citas_cliente(request):
 
 
 def _cliente_actual(request):
-    if request.user.is_authenticated and not request.user.is_staff:
+    if es_cliente(request.user):
         return Cliente.objects.filter(usuario=request.user).first()
     return None
 
@@ -190,7 +173,7 @@ def _reserva_permitida(request, pk):
         pk=pk,
     )
 
-    if request.user.is_staff:
+    if puede_gestionar_citas(request.user):
         return reserva, None
 
     if es_profesional(request.user):
@@ -361,7 +344,9 @@ def mercado_pago_webhook(request):
 def _validar_horario_al_guardar(form, servicio, fecha, hora, reserva=None, comprobar_bloqueo=True):
     if comprobar_bloqueo:
         DiaAgenda.bloquear(fecha)
-        bloqueos = BloqueoAgenda.objects.filter(dia_id=fecha).values_list('desde', 'hasta')
+        bloqueos = BloqueoAgenda.objects.filter(dia_id=fecha).filter(
+            Q(personal__isnull=True) | Q(personal_id=servicio.id_personal_id),
+        ).values_list('desde', 'hasta')
         if intervalo_bloqueado(hora, timedelta(minutes=servicio.duracion_aproximada), bloqueos):
             form.add_error('hora', 'La agenda está bloqueada para ese horario. Selecciona otro.')
             return False
@@ -418,9 +403,10 @@ def reserva_editar(request, pk):
     if not es_personal(request.user):
         return _reagendar_reserva_cliente(request, reserva)
 
-    es_admin = request.user.is_staff
-    form_class = ReservaAdminForm if es_admin else ReservaForm
-    personal_autorizado = None if es_admin else reserva.id_personal_id
+    acceso_completo = es_admin(request.user)
+    gestion = puede_gestionar_citas(request.user)
+    form_class = ReservaAdminForm if acceso_completo else ReservaAsistenteForm if gestion else ReservaForm
+    personal_autorizado = None if gestion else reserva.id_personal_id
     if request.method == 'GET' and 'horarios' in request.GET:
         servicio_id = request.GET.get('servicio', '')
         try:
@@ -442,7 +428,7 @@ def reserva_editar(request, pk):
     if request.method == 'POST':
         with transaction.atomic():
             reserva = get_object_or_404(Reserva.objects.select_for_update(), pk=pk)
-            if not es_admin and reserva.id_personal_id != personal_autorizado:
+            if not gestion and reserva.id_personal_id != personal_autorizado:
                 return render(request, 'acceso_denegado.html', status=403)
             horario_anterior = (reserva.fecha, reserva.hora, reserva.id_personal_servicio_id)
             activar_reserva = reserva.estado == 'cancelado'
@@ -459,15 +445,15 @@ def reserva_editar(request, pk):
                     comprobar_bloqueo=activar_reserva or horario_nuevo != horario_anterior,
                 ):
                     return render(request, 'reserva_admin_form.html', {
-                        'form': form, 'reserva': reserva, 'es_admin': es_admin,
+                        'form': form, 'reserva': reserva, 'es_admin': gestion,
                     })
-                if es_admin and reserva.estado == 'confirmado' and not reserva.id_abono_id:
+                if acceso_completo and reserva.estado == 'confirmado' and not reserva.id_abono_id:
                     reserva.fijar_condiciones_pago()
                     reserva.id_abono = PagoAbono.objects.create(
                         valor=reserva.importe_pago_solicitado,
                         fecha=timezone.localdate(),
                     )
-                if es_admin and reserva.id_abono_id and reserva.estado != 'cancelado':
+                if acceso_completo and reserva.id_abono_id and reserva.estado != 'cancelado':
                     reserva.estado = 'confirmado'
                 reserva.save()
                 form.save_m2m()
@@ -482,23 +468,20 @@ def reserva_editar(request, pk):
     return render(request, 'reserva_admin_form.html', {
         'form': form,
         'reserva': reserva,
-        'es_admin': es_admin,
+        'es_admin': gestion,
     })
 
 @never_cache
 @requiere_rol(es_usuario_reserva, login_url='login_cliente')
 def reserva_eliminar(request, pk):
-    if (
-        request.user.is_authenticated
-        and not request.user.is_staff
-        and Personal.objects.filter(usuario=request.user).exists()
-    ):
+    acceso_completo = es_admin(request.user)
+    if es_personal(request.user) and not acceso_completo:
         return render(request, 'acceso_denegado.html', status=403)
 
     reserva, respuesta = _reserva_permitida(request, pk)
     if respuesta:
         return respuesta
-    if not request.user.is_staff:
+    if not acceso_completo:
         if request.method == 'GET':
             if not reserva.gestionable_por_cliente:
                 messages.error(request, 'Esta cita ya no se puede cancelar.')
@@ -527,15 +510,9 @@ def reserva_eliminar(request, pk):
 
     reserva_id = reserva.pk
     reserva.delete()
-    if request.user.is_staff:
-        registrar_accion(
-            request.user,
-            f'Se eliminó la reserva #{reserva_id}.',
-        )
+    registrar_accion(request.user, f'Se eliminó la reserva #{reserva_id}.')
     messages.success(request, 'La reserva se eliminó correctamente.')
-    return redirect(
-        'agendar_cita_admin' if request.user.is_staff else 'ver_citas_cliente'
-    )
+    return redirect('agendar_cita_admin')
 
 @never_cache
 @require_http_methods(['GET', 'POST'])
@@ -551,15 +528,16 @@ def agendar_cita(request):
         servicio = get_object_or_404(ServicioPersonal, pk=servicio_id)
         return JsonResponse({'horarios': horarios_para_servicio(servicio, fecha)})
 
-    cliente = None
-    if request.user.is_authenticated and not request.user.is_staff:
-        cliente = Cliente.objects.filter(usuario=request.user).first()
+    cliente = _cliente_actual(request)
+    gestion = puede_gestionar_citas(request.user)
 
     if request.method == 'POST':
-        form = ReservaClienteForm(request.POST, cliente=cliente)
+        if request.user.is_authenticated and cliente is None and not gestion:
+            return render(request, 'acceso_denegado.html', status=403)
+        form = ReservaClienteForm(request.POST, cliente=cliente, permitir_cliente_existente=gestion)
         if form.is_valid():
             if request.user.is_authenticated:
-                return _guardar_cita_cliente(request, form, cliente)
+                return _guardar_cita_cliente(request, form, cliente or form.cliente_existente)
             with transaction.atomic():
                 disponible = _validar_formulario_cita_cliente(form)
             if disponible:
@@ -588,6 +566,7 @@ def _iniciar_sesion_cliente(request, usuario, *, recordar_sesion=False):
 
 
 def _guardar_cita_cliente(request, form, cliente=None, *, recordar_sesion=False):
+    gestion = puede_gestionar_citas(request.user)
     with transaction.atomic():
         if not _validar_formulario_cita_cliente(form):
             return render(request, 'agendar_cita_cliente.html', {'form': form})
@@ -608,10 +587,18 @@ def _guardar_cita_cliente(request, form, cliente=None, *, recordar_sesion=False)
             )
             cliente.save(update_fields=['usuario'])
         else:
-            cliente = Cliente.objects.select_for_update().filter(
-                pk=cliente.pk, usuario_id=request.user.pk,
-            ).first()
+            clientes = Cliente.objects.select_for_update().filter(pk=cliente.pk)
+            if gestion:
+                clientes = clientes.filter(
+                    telefono_identidad=cliente.telefono_identidad, correo_identidad=cliente.correo_identidad,
+                )
+            else:
+                clientes = clientes.filter(usuario_id=request.user.pk)
+            cliente = clientes.first()
             if cliente is None:
+                if gestion:
+                    form.add_error(None, 'El contacto del cliente cambió. Revisa el teléfono y correo antes de guardar.')
+                    return render(request, 'agendar_cita_cliente.html', {'form': form})
                 return redirect('login_cliente')
         reserva = form.save(commit=False)
         reserva.id_cliente = cliente
@@ -619,8 +606,10 @@ def _guardar_cita_cliente(request, form, cliente=None, *, recordar_sesion=False)
         reserva.save()
         form.save_m2m()
 
-    if request.user.is_staff:
+    if gestion:
         registrar_accion(request.user, f'Se creó la reserva #{reserva.pk}.')
+        messages.success(request, 'La cita se guardó correctamente.')
+        return redirect('agendar_cita_admin')
     if not request.user.is_authenticated:
         _iniciar_sesion_cliente(request, cliente.usuario, recordar_sesion=recordar_sesion)
     messages.success(request, 'La cita se guardó correctamente.')
@@ -629,7 +618,7 @@ def _guardar_cita_cliente(request, form, cliente=None, *, recordar_sesion=False)
 #VISTA ADMINISTRACION
 
 @never_cache
-@user_passes_test(es_staff, login_url='login')
+@user_passes_test(es_personal, login_url='login')
 def ver_citas(request):
     return render(request, 'ver_citas_cliente.html')
 
@@ -801,7 +790,9 @@ def vista_administracion(request):
 
 
 def _mostrar_configuracion(request, form_bloqueo=None, form_abono=None, form_respaldo=None):
-    bloqueos = BloqueoAgenda.objects.filter(dia_id__gte=timezone.localdate()).order_by('dia_id', 'desde', 'pk')
+    bloqueos = BloqueoAgenda.objects.filter(dia_id__gte=timezone.localdate()).select_related('personal').order_by(
+        'dia_id', 'desde', 'pk',
+    )
     acceso_respaldo = puede_descargar_respaldo(request.user)
     contexto_respaldo = {}
     if acceso_respaldo:
@@ -821,6 +812,7 @@ def _mostrar_configuracion(request, form_bloqueo=None, form_abono=None, form_res
         }
     return render(request, 'configuracion_admin.html', {
         'form_bloqueo': form_bloqueo if form_bloqueo is not None else BloqueoAgendaForm(),
+        'permite_rango_bloqueo': es_duena(request.user),
         'form_abono': form_abono if form_abono is not None else ConfiguracionAbonoForm(
             initial={'porcentaje': ConfiguracionAbono.porcentaje_actual()},
         ),
@@ -855,25 +847,13 @@ def configuracion_admin(request):
         return _mostrar_configuracion(request)
     if request.POST.get('accion') == 'abono':
         return _actualizar_abono(request, 'configuracion_admin')
+    if request.POST.get('fecha_fin') and not es_duena(request.user):
+        return render(request, 'acceso_denegado.html', status=403)
 
     form = BloqueoAgendaForm(request.POST)
-    if not form.is_valid():
-        return _mostrar_configuracion(request, form_bloqueo=form)
-
-    datos = form.cleaned_data
-    with transaction.atomic():
-        DiaAgenda.bloquear(datos['fecha'], exclusivo=True)
-        bloqueo, creado = BloqueoAgenda.objects.get_or_create(
-            dia_id=datos['fecha'], desde=datos['desde'], hasta=datos['hasta'],
-            defaults={'motivo': datos['motivo']},
-        )
-        if creado:
-            registrar_accion(request.user, f'Se bloqueó la agenda para {bloqueo}.')
-    if creado:
-        messages.success(request, 'Bloqueo guardado.')
-    else:
-        messages.info(request, 'Ese bloqueo ya está guardado.')
-    return redirect('configuracion_admin')
+    if form.is_valid() and _guardar_bloqueos(request, form):
+        return redirect('configuracion_admin')
+    return _mostrar_configuracion(request, form_bloqueo=form)
 
 
 @never_cache
@@ -933,13 +913,95 @@ def descargar_respaldo_programado(request, pk):
 @require_POST
 def quitar_bloqueo_agenda(request, pk):
     bloqueo = get_object_or_404(BloqueoAgenda, pk=pk)
+    return _quitar_bloqueo(request, bloqueo, 'configuracion_admin')
+
+
+def _quitar_bloqueo(request, bloqueo, destino):
     with transaction.atomic():
         DiaAgenda.bloquear(bloqueo.dia_id, exclusivo=True)
-        eliminados, _ = BloqueoAgenda.objects.filter(pk=pk).delete()
+        eliminados, _ = BloqueoAgenda.objects.filter(pk=bloqueo.pk, personal_id=bloqueo.personal_id).delete()
         if eliminados:
             registrar_accion(request.user, f'Se quitó el bloqueo de agenda para {bloqueo}.')
     messages.success(request, 'Bloqueo quitado.')
-    return redirect('configuracion_admin')
+    return redirect(destino)
+
+
+def _guardar_bloqueos(request, form, personal=None):
+    datos = form.cleaned_data
+    fecha, fin = datos['fecha'], datos['fecha_fin']
+    desde, hasta = datos['desde'], datos['hasta']
+    if personal and fecha == timezone.localdate() and hasta is not None and hasta <= timezone.localtime().time():
+        form.add_error('hasta', 'Selecciona una hora de término futura.')
+        return False
+
+    fechas = [fecha + timedelta(days=offset) for offset in range((fin - fecha).days + 1)]
+    with transaction.atomic():
+        for dia in fechas:
+            DiaAgenda.bloquear(dia, exclusivo=True)
+        if personal:
+            reservas = Reserva.objects.filter(id_personal=personal, fecha__range=(fecha, fin)).exclude(
+                estado='cancelado',
+            ).order_by('fecha', 'hora').values_list('fecha', 'hora', 'id_personal_servicio__duracion_aproximada')
+            conflicto = next(
+                (dia for dia, hora, minutos in reservas
+                 if intervalo_bloqueado(hora, timedelta(minutes=minutos), [(desde, hasta)])),
+                None,
+            )
+            if conflicto is not None:
+                form.add_error(None, f'Ya tienes una cita en ese horario el {conflicto:%d/%m/%Y}. Reagéndala antes de bloquearlo.')
+                transaction.set_rollback(True)
+                return False
+
+        existentes = set(BloqueoAgenda.objects.filter(
+            dia_id__in=fechas, personal=personal, desde=desde, hasta=hasta,
+        ).values_list('dia_id', flat=True))
+        nuevos = [
+            BloqueoAgenda(dia_id=dia, personal=personal, desde=desde, hasta=hasta, motivo=datos['motivo'])
+            for dia in fechas if dia not in existentes
+        ]
+        if nuevos:
+            BloqueoAgenda.objects.bulk_create(nuevos)
+            alcance = f'la disponibilidad de {personal}' if personal else 'la agenda'
+            if fecha == fin:
+                registrar_accion(request.user, f'Se bloqueó {alcance} para {nuevos[0]}.')
+            else:
+                intervalo = f'{desde:%H:%M} a {hasta:%H:%M}' if desde is not None else 'todo el día'
+                registrar_accion(
+                    request.user, f'Se bloqueó {alcance} del {fecha:%d/%m/%Y} al {fin:%d/%m/%Y}, {intervalo}.',
+                )
+    if not nuevos:
+        messages.info(request, 'Ese bloqueo ya está guardado.')
+    elif fecha == fin:
+        messages.success(request, 'Bloqueo guardado.')
+    else:
+        messages.success(request, f'Bloqueo guardado del {fecha:%d/%m/%Y} al {fin:%d/%m/%Y}.')
+    return True
+
+
+@never_cache
+@requiere_rol(es_profesional)
+@require_http_methods(['GET', 'POST'])
+def mi_disponibilidad(request):
+    if request.method == 'POST' and request.POST.get('fecha_fin'):
+        return render(request, 'acceso_denegado.html', status=403)
+    personal = request.user.personal
+    form = BloqueoAgendaForm(request.POST if request.method == 'POST' else None)
+    if request.method == 'POST' and form.is_valid() and _guardar_bloqueos(request, form, personal):
+        return redirect('mi_disponibilidad')
+    bloqueos = BloqueoAgenda.objects.filter(
+        personal=personal, dia_id__gte=timezone.localdate(),
+    ).order_by('dia_id', 'desde', 'pk')
+    return render(request, 'mi_disponibilidad.html', {
+        'form_bloqueo': form, 'bloqueos': Paginator(bloqueos, 10).get_page(request.GET.get('page')),
+    })
+
+
+@never_cache
+@requiere_rol(es_profesional)
+@require_POST
+def quitar_mi_bloqueo(request, pk):
+    bloqueo = get_object_or_404(BloqueoAgenda, pk=pk, personal=request.user.personal)
+    return _quitar_bloqueo(request, bloqueo, 'mi_disponibilidad')
 
 
 @never_cache
@@ -982,17 +1044,32 @@ def _disponibilidad_agenda(inicio, cantidad_dias, personal_id, servicio_id):
     horas = [time.fromisoformat(valor) for valor, _ in HORARIOS_DISPONIBLES]
     pendientes = {(dia, hora) for dia in dias for hora in horas}
     bloqueos_por_dia = defaultdict(list)
-    for dia, desde, hasta in BloqueoAgenda.objects.filter(dia_id__in=dias).values_list(
-        'dia_id', 'desde', 'hasta',
+    bloqueos_personales = defaultdict(list)
+    for dia, profesional_id, desde, hasta in BloqueoAgenda.objects.filter(dia_id__in=dias).filter(
+        Q(personal__isnull=True) | Q(personal_id__in=duraciones),
+    ).values_list(
+        'dia_id', 'personal_id', 'desde', 'hasta',
     ):
-        bloqueos_por_dia[dia].append((desde, hasta))
+        if profesional_id is None:
+            bloqueos_por_dia[dia].append((desde, hasta))
+        else:
+            bloqueos_personales[dia, profesional_id].append((desde, hasta))
     duracion_minima = min(duraciones.values(), default=timedelta(minutes=1))
     bloqueados = {
         (dia, hora) for dia, hora in pendientes
         if dia in bloqueos_por_dia and intervalo_bloqueado(hora, duracion_minima, bloqueos_por_dia[dia])
     }
-    pendientes.difference_update(bloqueados)
     opciones = list(duraciones.items())
+    if bloqueos_personales:
+        bloqueados.update(
+            (dia, hora) for dia, hora in pendientes
+            if all(
+                intervalo_bloqueado(hora, duracion, bloqueos_por_dia.get(dia, ()))
+                or intervalo_bloqueado(hora, duracion, bloqueos_personales.get((dia, profesional_id), ()))
+                for profesional_id, duracion in opciones
+            )
+        )
+    pendientes.difference_update(bloqueados)
     activas = Reserva.objects.filter(fecha__range=(dias[0], dias[-1])).exclude(estado='cancelado')
     ocupacion_parcial = set()
     if len(opciones) > 1:
@@ -1027,6 +1104,7 @@ def _disponibilidad_agenda(inicio, cantidad_dias, personal_id, servicio_id):
             inicio_hora = datetime.combine(dia, hora)
             if any(
                 (dia not in bloqueos_por_dia or not intervalo_bloqueado(hora, duracion, bloqueos_por_dia[dia]))
+                and not intervalo_bloqueado(hora, duracion, bloqueos_personales.get((dia, profesional_id), ()))
                 and all(inicio_hora >= fin or inicio_hora + duracion <= desde
                     for desde, fin in ocupadas.get((dia, profesional_id), ()))
                 for profesional_id, duracion in grupo
@@ -1202,7 +1280,7 @@ def agendar_cita_admin(request):
     })
 
 @never_cache
-@requiere_rol(es_admin)
+@requiere_rol(puede_gestionar_citas)
 def clientes_admin(request):
     query = request.GET.get('q')
     if query:
@@ -1263,7 +1341,7 @@ def servicios_admin(request):
 def profesionales_admin(request):
     busqueda = request.GET.get('q', '').strip()
     filtros = FiltrosProfesionalesForm(request.GET)
-    profesionales = Personal.objects.select_related('id_rol', 'usuario').order_by('nombre')
+    profesionales = Personal.objects.select_related('id_rol', 'usuario').prefetch_related('usuario__groups').order_by('nombre')
     if busqueda:
         profesionales = profesionales.filter(
             Q(nombre__icontains=busqueda) | Q(id_rol__nombre_rol__icontains=busqueda)
@@ -1276,6 +1354,19 @@ def profesionales_admin(request):
     paginator = Paginator(profesionales, 10)  # 10 RESULTADOS PAGINA
     page_number = request.GET.get('page') # NUMERO PAGINA
     page_obj = paginator.get_page(page_number)
+    puede_administrar_duena = puede_asignar_duena(request.user)
+    for profesional in page_obj:
+        usuario = profesional.usuario
+        acceso_protegido = bool(
+            usuario and (
+                usuario.is_superuser and not request.user.is_superuser
+                or es_duena(usuario) and not puede_administrar_duena
+            )
+        )
+        profesional.puede_editar = not acceso_protegido or profesional.usuario_id == request.user.pk
+        profesional.puede_eliminar = not acceso_protegido and (
+            usuario is None or not usuario.is_superuser and usuario.pk != request.user.pk
+        )
     return render(request, 'profesionales_admin.html', {
         'profesionales': page_obj,
         'busqueda': busqueda,
@@ -1285,31 +1376,24 @@ def profesionales_admin(request):
 @never_cache
 @requiere_rol(es_admin)
 def profesional_crear(request):
-
-    puede_otorgar_accesos = request.user.is_superuser
+    opciones = {'puede_otorgar_accesos': True, 'puede_asignar_duena': puede_asignar_duena(request.user)}
 
     if request.method == 'POST':
         form = PersonalForm(
             request.POST,
-            puede_otorgar_accesos=puede_otorgar_accesos,
+            **opciones,
         )
         if form.is_valid():
-            tiene_acceso_admin = (
-                puede_otorgar_accesos
-                and
-                form.cleaned_data.get(
-                    'puede_administrar',
-                    False)
-            )
-
             with transaction.atomic():
                 personal = form.save(commit=False)
-                usuario = get_user_model()(
-                    username=personal.nombre,
-                    is_staff=tiene_acceso_admin,
+                usuario = get_user_model().objects.create_user(
+                    username=personal.nombre, password=form.cleaned_data['password'],
                 )
-                usuario.set_password(form.cleaned_data['password'])
-                usuario.save()
+                nivel = form.cleaned_data.get('nivel_acceso')
+                if nivel:
+                    grupo, _ = Group.objects.get_or_create(name=nivel)
+                    usuario.groups.add(grupo)
+                    registrar_accion(request.user, f'Se asignaron permisos de {nivel} a {usuario.get_username()}.')
 
                 personal.usuario = usuario
                 personal.save()
@@ -1324,9 +1408,7 @@ def profesional_crear(request):
             )
             return redirect('servicio_crear')
     else:
-        form = PersonalForm(
-            puede_otorgar_accesos=puede_otorgar_accesos
-        )
+        form = PersonalForm(**opciones)
     return render(request, 'personal_form.html', {
         'form': form,
         'titulo': 'Crear profesional',
@@ -1338,26 +1420,50 @@ def profesional_crear(request):
 def profesionales_editar(request, pk):
     profesional = get_object_or_404(Personal.objects.select_related('usuario'), pk=pk)
     usuario = profesional.usuario
-    if usuario and usuario.is_staff and usuario.pk != request.user.pk and not request.user.is_superuser:
+    if usuario and usuario.is_superuser and not request.user.is_superuser:
         return render(request, 'acceso_denegado.html', status=403)
+    permite_duena = puede_asignar_duena(request.user)
+    if usuario and es_duena(usuario) and not permite_duena:
+        return render(request, 'acceso_denegado.html', status=403)
+    puede_otorgar_accesos = bool(usuario and not usuario.is_superuser)
+    nivel_actual = grupo_acceso(usuario) if usuario else ''
+    opciones_formulario = {
+        'instance': profesional, 'puede_otorgar_accesos': puede_otorgar_accesos,
+        'puede_asignar_duena': permite_duena,
+        'initial': {'nivel_acceso': nivel_actual},
+    }
     if request.method == 'POST':
-        form = PersonalUpdateForm(request.POST, instance= profesional)
+        form = PersonalUpdateForm(request.POST, **opciones_formulario)
         if form.is_valid():
             with transaction.atomic():
                 profesional = form.save()
                 if usuario and 'nombre' in form.changed_data:
                     usuario.username = profesional.nombre
                     usuario.save(update_fields=['username'])
+                if puede_otorgar_accesos and 'nivel_acceso' in request.POST and 'nivel_acceso' in form.changed_data:
+                    nivel = form.cleaned_data['nivel_acceso']
+                    usuario.groups.remove(*Group.objects.filter(name__in=GRUPOS_ACCESO))
+                    if nivel:
+                        grupo, _ = Group.objects.get_or_create(name=nivel)
+                        usuario.groups.add(grupo)
+                    if usuario.is_staff:
+                        usuario.is_staff = False
+                        usuario.save(update_fields=['is_staff'])
+                    registrar_accion(
+                        request.user,
+                        f'Se asignaron permisos de {nivel or "Profesional"} a {usuario.get_username()}.',
+                    )
                 registrar_accion(request.user, f'Se actualizó el profesional "{profesional.nombre}".')
             messages.success(request, 'El profesional se actualizó correctamente.')
             return redirect('profesionales_admin')
     else:
-        form = PersonalUpdateForm(instance = profesional)
+        form = PersonalUpdateForm(**opciones_formulario)
     return render(request, 'personal_form.html', {
         'form': form,
         'titulo': 'Editar profesional',
         'accion': 'Guardar cambios',
         'profesional': profesional,
+        'nivel_actual': nivel_actual or 'Profesional',
     })
 
 @never_cache
@@ -1368,7 +1474,7 @@ def profesional_eliminar(request, pk):
     if usuario and (
         usuario.pk == request.user.pk
         or usuario.is_superuser
-        or (usuario.is_staff and not request.user.is_superuser)
+        or es_duena(usuario) and not puede_asignar_duena(request.user)
     ):
         return render(request, 'acceso_denegado.html', status=403)
     if request.method == 'GET':
@@ -1469,28 +1575,30 @@ def servicio_editar(request, pk):
         })
 
 @never_cache
-@requiere_rol(es_admin)
+@requiere_rol(puede_gestionar_citas)
 def editar_cliente(request, pk):
-    cliente = get_object_or_404(Cliente, pk=pk)
+    acceso_completo = es_admin(request.user)
     if request.method == 'POST':
-        form = ClienteUpdateForm(request.POST, instance=cliente)
-        if form.is_valid():
-            with transaction.atomic():
-                cliente_bloqueado = get_object_or_404(Cliente.objects.select_for_update(), pk=pk)
+        with transaction.atomic():
+            cliente = get_object_or_404(Cliente.objects.select_for_update(), pk=pk)
+            telefono_anterior = cliente.telefono_identidad
+            form = ClienteUpdateForm(request.POST, instance=cliente, editar_telefono=acceso_completo)
+            if form.is_valid():
                 cliente_actualizado = form.guardar_contacto()
                 if cliente_actualizado is None:
                     return render(request, 'forms/editar_clientes.html', {'form': form, 'cliente': cliente})
                 cliente = cliente_actualizado
                 usuario = cliente.usuario
-                cambio_telefono = form.cleaned_data['telefono'][1:] != cliente_bloqueado.telefono_identidad
+                cambio_telefono = acceso_completo and form.cleaned_data['telefono'][1:] != telefono_anterior
                 if cambio_telefono and usuario and not es_personal(usuario):
                     usuario.set_unusable_password()
                     usuario.save(update_fields=['password'])
                 registrar_accion(request.user, f'Se actualizó el cliente "{cliente.nombre_c}".')
-            messages.success(request, 'El cliente se actualizó correctamente.')
-            return redirect('clientes_admin')
+                messages.success(request, 'El cliente se actualizó correctamente.')
+                return redirect('clientes_admin')
     else:
-        form = ClienteUpdateForm(instance=cliente)
+        cliente = get_object_or_404(Cliente, pk=pk)
+        form = ClienteUpdateForm(instance=cliente, editar_telefono=acceso_completo)
     return render(request, 'forms/editar_clientes.html', {'form': form, 'cliente': cliente})
 
 @never_cache
@@ -1601,7 +1709,7 @@ def acceso_denegado(request):
 def acceso(request):
     if request.user.is_authenticated:
         return redirect(
-            'agendar_cita_admin' if request.user.is_staff else 'agendar_cita'
+            'agendar_cita_admin' if es_personal(request.user) else 'agendar_cita'
         )
     return render(request, 'acceso.html')
 

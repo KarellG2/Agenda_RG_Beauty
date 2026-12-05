@@ -42,6 +42,24 @@
 
 .configuracion-campos {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+}
+
+.configuracion-fecha-unica {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.configuracion-opciones summary {
+    width: fit-content;
+    color: var(--button);
+    cursor: pointer;
+    font: 600 .88rem "Segoe UI", sans-serif;
+}
+
+.configuracion-opciones-campos {
+    display: grid;
+    gap: 14px;
+    margin-top: 14px;
 }
 
 .configuracion-campos[hidden] {

@@ -35,7 +35,7 @@
                 <h2 id="professional-data-title">{% if profesional %}Ficha profesional{% else %}Datos profesionales{% endif %}</h2>
                 <div class="professional-fields">
                     {% for field in form %}
-                        {% if field.name != "password" and field.name != "puede_administrar" %}
+                        {% if field.name != "password" and field.name != "nivel_acceso" %}
                             <div class="service-form-field{% if field.name == 'nombre' or field.name == 'credenciales' %} professional-field-wide{% endif %}">
                                 {{ field.label_tag }}
                                 {{ field }}
@@ -61,10 +61,10 @@
                                 {% else %}Inactiva{% endif %}
                             </dd>
                         </div>
-                        {% if profesional.usuario_id %}
+                        {% if profesional.usuario_id and not form.nivel_acceso %}
                             <div>
                                 <dt>Permisos</dt>
-                                <dd>{% if profesional.usuario.is_staff %}Administrador{% else %}Profesional{% endif %}</dd>
+                                <dd>{{ nivel_actual }}</dd>
                             </div>
                         {% endif %}
                     </dl>
@@ -75,16 +75,13 @@
                         <small id="{{ form.password.auto_id }}_helptext">{{ form.password.help_text }}</small>
                         {{ form.password.errors }}
                     </div>
-                    {% if form.puede_administrar %}
-                        <div class="service-form-field professional-permissions">
-                            <div class="professional-checkbox">
-                                {{ form.puede_administrar }}
-                                {{ form.puede_administrar.label_tag }}
-                            </div>
-                            <small id="{{ form.puede_administrar.auto_id }}_helptext">{{ form.puede_administrar.help_text }}</small>
-                            {{ form.puede_administrar.errors }}
-                        </div>
-                    {% endif %}
+                {% endif %}
+                {% if form.nivel_acceso %}
+                    <div class="service-form-field">
+                        {{ form.nivel_acceso.label_tag }}
+                        {{ form.nivel_acceso }}
+                        {{ form.nivel_acceso.errors }}
+                    </div>
                 {% endif %}
             </section>
 

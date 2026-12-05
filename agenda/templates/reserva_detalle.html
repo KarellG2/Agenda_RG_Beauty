@@ -66,7 +66,7 @@
                 {% include "reserva_acciones_cliente.html" %}
             {% else %}
                 <a class="btn-outline reserva-detalle-volver" href="{% url 'agendar_cita_admin' %}">Volver a la agenda</a>
-                {% if user.is_staff %}
+                {% if acceso_admin %}
                     <a class="btn-outline reserva-detalle-eliminar" href="{% url 'reserva_eliminar' reserva.pk %}">Eliminar reserva</a>
                 {% endif %}
                 <a class="primary-btn" href="{% url 'reserva_editar' reserva.pk %}">Editar reserva</a>

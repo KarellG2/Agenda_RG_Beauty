@@ -46,13 +46,11 @@
                                 <td>{{ profesional.años_experiencia }} año{{ profesional.años_experiencia|pluralize:"s" }}</td>
                                 <td class="admin-table-action-cell">
                                     <div class="admin-table-actions">
-                                        {% if not profesional.usuario.is_staff or user.is_superuser or profesional.usuario_id == user.id %}
+                                        {% if profesional.puede_editar %}
                                             <a class="btn-outline" href="{% url 'profesionales_editar' profesional.id_personal %}">Editar</a>
                                         {% endif %}
-                                        {% if not profesional.usuario.is_superuser and profesional.usuario_id != user.id %}
-                                            {% if not profesional.usuario.is_staff or user.is_superuser %}
-                                                <a class="btn-outline" href="{% url 'profesionales_eliminar' profesional.id_personal %}">Eliminar</a>
-                                            {% endif %}
+                                        {% if profesional.puede_eliminar %}
+                                            <a class="btn-outline" href="{% url 'profesionales_eliminar' profesional.id_personal %}">Eliminar</a>
                                         {% endif %}
                                     </div>
                                 </td>

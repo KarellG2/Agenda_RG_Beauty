@@ -16,8 +16,13 @@
             <ul>
                 <li><a class="{% if active_page == 'dashboard' %}is-active{% endif %}" href="{% url 'vista_administracion' %}">Dashboard</a></li>
                 <li><a class="{% if active_page == 'agenda' %}is-active{% endif %}" href="{% url 'agendar_cita_admin' %}">Agenda</a></li>
-                {% if user.is_staff %}
+                {% if acceso_profesional %}
+                    <li><a class="{% if active_page == 'disponibilidad' %}is-active{% endif %}" href="{% url 'mi_disponibilidad' %}">Mi disponibilidad</a></li>
+                {% endif %}
+                {% if acceso_gestion %}
                     <li><a class="{% if active_page == 'clientes' %}is-active{% endif %}" href="{% url 'clientes_admin' %}">Clientes</a></li>
+                {% endif %}
+                {% if acceso_admin %}
                     <li><a class="{% if active_page == 'profesionales' %}is-active{% endif %}" href="{% url 'profesionales_admin' %}">Profesionales</a></li>
                     <li><a class="{% if active_page == 'servicios' %}is-active{% endif %}" href="{% url 'servicios_admin' %}">Servicios</a></li>
                     <li><a class="{% if active_page == 'notificaciones' %}is-active{% endif %}" href="{% url 'notificaciones_admin' %}">Notificaciones</a></li>

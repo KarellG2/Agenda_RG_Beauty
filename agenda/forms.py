@@ -6,8 +6,10 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from .models import *
+from .permisos import GRUPO_DUENA, GRUPOS_ACCESO
 
 
 FORMATO_TELEFONO_CHILENO = '+56 9 XXXX XXXX'
@@ -42,9 +44,17 @@ class ProgramacionRespaldoForm(forms.ModelForm):
 
 
 class BloqueoAgendaForm(forms.Form):
-    fecha = forms.DateField(widget=forms.DateInput(format='%Y-%m-%d', attrs={'type': 'date', 'class': 'admin-field'}))
+    fecha = forms.DateField(
+        label='Fecha',
+        widget=forms.DateInput(format='%Y-%m-%d', attrs={'type': 'date', 'class': 'admin-field'}),
+    )
+    fecha_fin = forms.DateField(
+        label='Fecha de término',
+        required=False,
+        widget=forms.DateInput(format='%Y-%m-%d', attrs={'type': 'date', 'class': 'admin-field'}),
+    )
     tipo = forms.ChoiceField(
-        label='Qué quieres bloquear',
+        label='Horario',
         choices=[('dia', 'Todo el día'), ('horas', 'Solo algunas horas')],
         initial='dia',
         widget=forms.Select(attrs={'class': 'admin-field'}),
@@ -64,7 +74,9 @@ class BloqueoAgendaForm(forms.Form):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields['fecha'].widget.attrs['min'] = timezone.localdate().isoformat()
+        hoy = timezone.localdate().isoformat()
+        self.fields['fecha'].widget.attrs['min'] = hoy
+        self.fields['fecha_fin'].widget.attrs['min'] = hoy
 
     def clean_fecha(self):
         fecha = self.cleaned_data['fecha']
@@ -74,6 +86,15 @@ class BloqueoAgendaForm(forms.Form):
 
     def clean(self):
         datos = super().clean()
+        inicio = datos.get('fecha')
+        fin = datos.get('fecha_fin') or inicio
+        if inicio and fin:
+            if fin < inicio:
+                self.add_error('fecha_fin', 'La fecha de término debe ser igual o posterior a la de inicio.')
+            elif (fin - inicio).days >= 366:
+                self.add_error('fecha_fin', 'Puedes bloquear hasta 366 días por vez.')
+            elif 'fecha_fin' not in self.errors:
+                datos['fecha_fin'] = fin
         if datos.get('tipo') == 'dia':
             datos.update(desde=None, hasta=None)
         elif datos.get('tipo') == 'horas':
@@ -347,13 +368,12 @@ class PersonalForm(forms.ModelForm):
         ),
         widget=forms.PasswordInput(attrs={'class': 'admin-field'}),
     )
-    puede_administrar = forms.BooleanField(
-        required = False,
-        initial = False,
-        label='Conceder permisos de administrador',
-        help_text='Da acceso a las funciones de administración.',
-        widget = forms.CheckboxInput(attrs={'class':'form-check-input'})
-        )
+    nivel_acceso = forms.ChoiceField(
+        required=False,
+        label='Permisos en el sistema',
+        choices=[('', 'Profesional'), *((grupo, grupo) for grupo in GRUPOS_ACCESO)],
+        widget=forms.Select(attrs={'class': 'admin-field'}),
+    )
 
     class Meta:
         model = Personal
@@ -388,12 +408,16 @@ class PersonalForm(forms.ModelForm):
     def __init__(self,
                  *args,
                  puede_otorgar_accesos=False,
+                 puede_asignar_duena=False,
                  **kwargs):
         super().__init__(*args, **kwargs)
 
         self.fields['id_rol'].queryset = Rol.objects.order_by('nombre_rol')
         if not puede_otorgar_accesos:
-            self.fields.pop('puede_administrar')
+            self.fields.pop('nivel_acceso')
+        elif not puede_asignar_duena:
+            nivel = self.fields['nivel_acceso']
+            nivel.choices = [(valor, etiqueta) for valor, etiqueta in nivel.choices if valor != GRUPO_DUENA]
 
     def clean_nombre(self):
         nombre = self.cleaned_data['nombre'].strip()
@@ -598,8 +622,10 @@ class ReservaClienteForm(ReservaForm):
             ),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, permitir_cliente_existente=False, **kwargs):
         super().__init__(*args, **kwargs)
+        self.permitir_cliente_existente = permitir_cliente_existente
+        self.cliente_existente = None
         self.fields['profesional'].queryset = Personal.objects.filter(
             servicios_asignados__isnull=False,
         ).distinct().order_by('nombre')
@@ -629,7 +655,12 @@ class ReservaClienteForm(ReservaForm):
                 'Selecciona un servicio ofrecido por el profesional elegido.',
             )
         if not self.fields['telefono_cliente'].disabled:
-            self.marcar_contacto_registrado()
+            telefono = cleaned_data.get('telefono_cliente')
+            correo = cleaned_data.get('correo_cliente', '').strip().lower()
+            if self.permitir_cliente_existente and telefono and correo:
+                self.cliente_existente = clientes_por_telefono_chileno(telefono).filter(correo_identidad=correo).first()
+            if self.cliente_existente is None:
+                self.marcar_contacto_registrado()
         return cleaned_data
 
     def marcar_contacto_registrado(self):
@@ -664,6 +695,19 @@ class ReservaAdminForm(ReservaForm):
         if estado == 'confirmado' and self.instance.enlace_mercado_pago and not self.instance.id_abono_id:
             raise forms.ValidationError('Mercado Pago todavía no ha confirmado el pago.')
         return estado
+
+
+class ReservaAsistenteForm(ReservaAdminForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.initial['estado'] = self.instance.estado
+        self.fields['estado'].choices = [
+            (clave, etiqueta) for clave, etiqueta in Reserva.ESTADOS
+            if clave in {self.instance.estado, 'cancelado'}
+        ]
+
+    def clean_estado(self):
+        return self.cleaned_data['estado']
 
 
 class ReagendarReservaForm(forms.ModelForm):
@@ -705,7 +749,9 @@ def horarios_para_servicio(servicio, fecha, excluir_reserva=None, *, incluir_hor
     ahora = timezone.localtime()
     if fecha < ahora.date():
         return []
-    bloqueos = list(BloqueoAgenda.objects.filter(dia_id=fecha).values_list('desde', 'hasta'))
+    bloqueos = list(BloqueoAgenda.objects.filter(dia_id=fecha).filter(
+        Q(personal__isnull=True) | Q(personal_id=servicio.id_personal_id),
+    ).values_list('desde', 'hasta'))
     if any(desde is None for desde, _ in bloqueos):
         return []
     duracion = timedelta(minutes=servicio.duracion_aproximada)
@@ -790,6 +836,11 @@ class ClienteUpdateForm(forms.ModelForm):
             'correo': forms.EmailInput(attrs={'class': 'form-control'}),
         }
 
+    def __init__(self, *args, editar_telefono=True, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not editar_telefono:
+            self.fields['telefono'].disabled = True
+
     def clean_correo(self):
         correo = self.cleaned_data['correo'].strip().lower()
         if Cliente.objects.filter(correo_identidad=correo).exclude(pk=self.instance.pk).exists():
@@ -797,6 +848,8 @@ class ClienteUpdateForm(forms.ModelForm):
         return correo
 
     def clean_telefono(self):
+        if self.fields['telefono'].disabled:
+            return self.instance.telefono
         telefono = normalizar_telefono_chileno(self.cleaned_data['telefono'])
         if clientes_por_telefono_chileno(telefono).exclude(pk=self.instance.pk).exists():
             raise ValidationError('Este teléfono ya está en uso')

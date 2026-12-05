@@ -43,7 +43,15 @@ from .models import (
     ServicioPersonal,
 )
 from .validators import PasswordRequirementsValidator
+from .permisos import GRUPO_ASISTENTES, GRUPO_DESARROLLADORES, GRUPO_DUENA
 from .respaldos import finalizar_respaldo, reservar_ejecucion_respaldo
+
+
+def crear_usuario_con_grupo(grupo, **datos):
+    usuario = get_user_model().objects.create_user(**datos)
+    grupo, _ = Group.objects.get_or_create(name=grupo)
+    usuario.groups.add(grupo)
+    return usuario
 
 
 class RespaldoTests(TransactionTestCase):
@@ -59,8 +67,7 @@ class RespaldoTests(TransactionTestCase):
         staff = get_user_model().objects.create_user(username='personal-respaldo', is_staff=True)
         self.client.force_login(staff)
         self.assertEqual(self.client.post(self.respaldo_url).status_code, 403)
-        self.assertNotContains(self.client.get(self.configuracion_url), 'Descargar respaldo')
-        self.assertNotContains(self.client.get(self.configuracion_url), 'respaldo-temporizador')
+        self.assertEqual(self.client.get(self.configuracion_url).status_code, 403)
         self.assertNotContains(self.client.get(reverse('vista_administracion')), 'respaldo-segundo-plano')
 
         navegador = Client(enforce_csrf_checks=True)
@@ -116,6 +123,16 @@ class RespaldoTests(TransactionTestCase):
         self.assertTrue(admin_restaurado.check_password('clave-de-pruebas'))
         self.assertTrue(admin_restaurado.groups.get().permissions.filter(codename='view_reserva').exists())
         self.assertEqual(Personal.objects.get(usuario=admin_restaurado).nombre, self.admin.username)
+
+    def test_dueña_y_desarrolladores_pueden_descargar_respaldo(self):
+        for grupo in (GRUPO_DUENA, GRUPO_DESARROLLADORES):
+            with self.subTest(grupo=grupo):
+                usuario = crear_usuario_con_grupo(grupo, username=f'respaldo-{grupo}')
+                self.client.force_login(usuario)
+                respuesta = self.client.post(self.respaldo_url)
+                self.assertEqual(respuesta.status_code, 200)
+                self.assertEqual(respuesta['Content-Type'], 'application/gzip')
+                respuesta.close()
 
     def test_comando_publica_solo_archivos_completos(self):
         with TemporaryDirectory() as temporal:
@@ -180,7 +197,7 @@ class RespaldoTests(TransactionTestCase):
         self.assertEqual(self.client.post(url, {'activa': 'on', 'cada_horas': 6}).status_code, 403)
         detalle = reverse('descargar_respaldo_programado', args=[1])
         self.assertEqual(self.client.get(detalle).status_code, 403)
-        self.assertNotContains(self.client.get(self.configuracion_url), 'Guardar programación')
+        self.assertEqual(self.client.get(self.configuracion_url).status_code, 403)
 
         navegador = Client(enforce_csrf_checks=True)
         navegador.force_login(self.admin)
@@ -217,7 +234,7 @@ class BloqueoAgendaTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         usuarios = get_user_model().objects
-        cls.admin = usuarios.create_user(username='gestion-bloqueos', is_staff=True)
+        cls.admin = crear_usuario_con_grupo(GRUPO_DUENA, username='gestion-bloqueos')
         cliente = Cliente.objects.create(
             nombre_c='Cliente de agenda', telefono='+56912345678', correo='agenda@example.invalid',
             usuario=usuarios.create_user(username='cliente-bloqueos'),
@@ -311,13 +328,39 @@ class BloqueoAgendaTests(TestCase):
         profesional.force_login(self.asignacion.id_personal.usuario)
         self.assertEqual(profesional.get(self.configuracion).status_code, 403)
 
+    def test_bloqueo_por_rango_incluye_ambos_extremos_y_conserva_las_citas(self):
+        inicio = self.fecha
+        fin = inicio + timedelta(days=7)
+        datos = {'fecha': inicio.isoformat(), 'fecha_fin': fin.isoformat(), 'tipo': 'dia'}
+        self.assertContains(self.client.get(self.configuracion), 'Bloquear varios días')
+        self.assertRedirects(self.client.post(self.configuracion, datos), self.configuracion)
+        self.assertRedirects(self.client.post(self.configuracion, datos), self.configuracion)
+        self.assertEqual(
+            list(BloqueoAgenda.objects.order_by('dia_id').values_list('dia_id', flat=True)),
+            [inicio + timedelta(days=offset) for offset in range(8)],
+        )
+        for dia in (inicio, inicio + timedelta(days=3), fin):
+            self.assertEqual(self.horas_visibles(self.navegador_cliente, self.agendar, dia), {})
+        self.assertIn('09:00', self.horas_visibles(self.navegador_cliente, self.agendar, fin + timedelta(days=1)))
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.estado, 'pendiente')
+        self.assertEqual(RegistrosAuditoria.objects.filter(accion__contains='Se bloqueó la agenda').count(), 1)
+
+    def test_rechaza_rango_invertido_sin_guardar_bloqueos(self):
+        self.assertContains(self.client.post(self.configuracion, {
+            'fecha': self.fecha.isoformat(),
+            'fecha_fin': (self.fecha - timedelta(days=1)).isoformat(),
+            'tipo': 'dia',
+        }), 'La fecha de término debe ser igual o posterior')
+        self.assertFalse(BloqueoAgenda.objects.exists())
+
 
 class ServicioAdminTests(TestCase):
     def setUp(self):
-        self.admin = get_user_model().objects.create_user(
+        self.admin = crear_usuario_con_grupo(
+            GRUPO_DESARROLLADORES,
             username='administradora',
             password='test-password',
-            is_staff=True,
         )
         self.client.force_login(self.admin)
         rol = Rol.objects.create(nombre_rol='Estilista', descripcion='')
@@ -1087,7 +1130,7 @@ class ClienteReservaTests(TestCase):
     def test_editar_telefono_desde_administracion_actualiza_el_acceso_del_cliente(self):
         self.cliente.usuario.set_password(self.cliente.telefono)
         self.cliente.usuario.save(update_fields=['password'])
-        admin = get_user_model().objects.create_user(username='gestion-clientes', is_staff=True)
+        admin = crear_usuario_con_grupo(GRUPO_DESARROLLADORES, username='gestion-clientes')
         self.client.force_login(admin)
         response = self.client.post(reverse('editar_cliente', args=[self.cliente.pk]), {
             'nombre_c': self.cliente.nombre_c,
@@ -1452,7 +1495,7 @@ class ReservaCrudTests(TestCase):
         self.assertEqual(self.reserva.estado, 'cancelado')
 
     def test_admin_puede_eliminar_reserva_y_deja_rastro_en_auditoria(self):
-        admin = get_user_model().objects.create_user(username='gestion-reservas', is_staff=True)
+        admin = crear_usuario_con_grupo(GRUPO_DESARROLLADORES, username='gestion-reservas')
         self.client.force_login(admin)
         eliminar = reverse('reserva_eliminar', args=[self.reserva.pk])
         self.assertEqual(self.client.get(eliminar).status_code, 200)
@@ -1541,7 +1584,7 @@ class ReservaCrudTests(TestCase):
 
     def test_abono_configurable_no_cambia_un_pago_registrado(self):
         url = reverse('configuracion_admin')
-        admin = get_user_model().objects.create_user(username='gestora-abonos', is_staff=True)
+        admin = crear_usuario_con_grupo(GRUPO_DUENA, username='gestora-abonos')
         gestion = Client()
         gestion.force_login(admin)
         self.assertEqual(self.client.post(url, {'porcentaje': 30}).status_code, 403)
@@ -1807,7 +1850,7 @@ class ReservaConcurrenciaTests(TransactionTestCase):
             duracion_aproximada=60, precio=5000,
         )
         fecha = (timezone.localdate() + timedelta(days=1)).isoformat()
-        admin = get_user_model().objects.create_user(username='admin-bloqueo-concurrente', is_staff=True)
+        admin = crear_usuario_con_grupo(GRUPO_DUENA, username='admin-bloqueo-concurrente')
         self.client.force_login(admin)
         formulario_validado = Event()
         bloqueo_guardado = Event()
@@ -1914,10 +1957,10 @@ class ReservaConcurrenciaTests(TransactionTestCase):
 
 class AdminLiveDataTests(TestCase):
     def setUp(self):
-        self.admin = get_user_model().objects.create_user(
+        self.admin = crear_usuario_con_grupo(
+            GRUPO_DESARROLLADORES,
             username='administradora',
             password='test-password',
-            is_staff=True,
         )
         self.client.force_login(self.admin)
         rol = Rol.objects.create(nombre_rol='Estilista', descripcion='')
@@ -3153,6 +3196,165 @@ class TextBeeTests(TestCase):
         with self.assertRaises(sms.ErrorSMS):
             sms._enviar_textbee('+56912345678', '012345')
         conexion.close.assert_called_once()
+
+
+class PermisosEquipoTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.duena = crear_usuario_con_grupo(GRUPO_DUENA, username='duena-permisos')
+        cls.desarrollador = crear_usuario_con_grupo(GRUPO_DESARROLLADORES, username='desarrollo-permisos')
+        cls.asistente = crear_usuario_con_grupo(GRUPO_ASISTENTES, username='asistente-permisos')
+        cls.cargo = Rol.objects.create(nombre_rol='Especialista')
+        cls.servicio = Servicio.objects.create(nombre_s='Servicio de prueba')
+        cls.fecha = timezone.localdate() + timedelta(days=2)
+        cls.ficha = Cliente.objects.create(nombre_c='Cliente de prueba', telefono='+56912345678', correo='cliente@example.invalid')
+        cls.asignaciones = []
+        for indice in range(2):
+            usuario = get_user_model().objects.create_user(username=f'profesional-permisos-{indice}')
+            personal = Personal.objects.create(
+                usuario=usuario, nombre=f'Profesional {indice}', id_rol=cls.cargo, años_experiencia=1,
+            )
+            cls.asignaciones.append(ServicioPersonal.objects.create(
+                id_personal=personal, id_servicio=cls.servicio, precio=10000, duracion_aproximada=60,
+            ))
+        cls.reserva = Reserva.objects.create(
+            id_cliente=cls.ficha, id_personal=cls.asignaciones[0].id_personal,
+            id_personal_servicio=cls.asignaciones[0], fecha=cls.fecha, hora='10:00',
+        )
+
+    def test_duena_y_desarrollo_tienen_acceso_completo_al_panel(self):
+        for usuario in (self.duena, self.desarrollador):
+            with self.subTest(usuario=usuario.username):
+                self.client.force_login(usuario)
+                for ruta in ('configuracion_admin', 'auditoria_admin', 'profesionales_admin', 'servicios_admin'):
+                    self.assertEqual(self.client.get(reverse(ruta)).status_code, 200)
+
+    def test_asistente_gestiona_citas_sin_eliminar_ni_confirmar_pago(self):
+        self.client.force_login(self.asistente)
+        self.assertContains(self.client.get(reverse('agendar_cita_admin')), 'Nueva cita')
+        for ruta in ('configuracion_admin', 'auditoria_admin', 'profesionales_admin', 'servicios_admin', 'mi_disponibilidad'):
+            self.assertEqual(self.client.get(reverse(ruta)).status_code, 403)
+        self.assertEqual(self.client.post(reverse('descargar_respaldo')).status_code, 403)
+        self.assertEqual(self.client.post(reverse('reserva_eliminar', args=[self.reserva.pk])).status_code, 403)
+        editar = reverse('reserva_editar', args=[self.reserva.pk])
+        datos = {'fecha': self.fecha.isoformat(), 'hora': '11:00', 'id_personal_servicio': self.asignaciones[0].pk}
+        self.assertEqual(self.client.post(editar, {**datos, 'estado': 'confirmado'}).status_code, 200)
+        self.reserva.refresh_from_db()
+        self.assertIsNone(self.reserva.id_abono_id)
+        self.assertEqual(self.reserva.estado, 'pendiente')
+        self.assertRedirects(
+            self.client.post(editar, {**datos, 'estado': 'cancelado'}), reverse('reserva_detalle', args=[self.reserva.pk]),
+        )
+        self.reserva.refresh_from_db()
+        self.assertEqual(self.reserva.estado, 'cancelado')
+
+    def test_asistente_edita_contacto_sin_cambiar_el_numero_de_acceso(self):
+        self.client.force_login(self.asistente)
+        respuesta = self.client.post(reverse('editar_cliente', args=[self.ficha.pk]), {
+            'nombre_c': 'Nombre actualizado', 'correo': 'nuevo@example.invalid', 'telefono': '+56987654321',
+        })
+        self.assertRedirects(respuesta, reverse('clientes_admin'))
+        self.ficha.refresh_from_db()
+        self.assertEqual(self.ficha.nombre_c, 'Nombre actualizado')
+        self.assertEqual(self.ficha.telefono, '+56912345678')
+
+    @patch('agenda.sms.emitir_codigo')
+    def test_asistente_agenda_para_un_cliente_existente(self, emitir):
+        self.client.force_login(self.asistente)
+        asignacion = self.asignaciones[1]
+        self.assertRedirects(self.client.post(reverse('agendar_cita'), {
+            'profesional': asignacion.id_personal_id, 'id_personal_servicio': asignacion.pk,
+            'fecha': self.fecha.isoformat(), 'hora': '14:00', 'nombre_cliente': self.ficha.nombre_c,
+            'telefono_cliente': self.ficha.telefono, 'correo_cliente': self.ficha.correo,
+        }), reverse('agendar_cita_admin'))
+        self.assertEqual(Reserva.objects.get(id_personal_servicio=asignacion).id_cliente_id, self.ficha.pk)
+        self.assertEqual(Cliente.objects.count(), 1)
+        emitir.assert_not_called()
+
+    def test_bloqueo_profesional_restringe_solo_su_agenda_y_se_puede_quitar(self):
+        propia, ajena = self.asignaciones
+        self.client.force_login(propia.id_personal.usuario)
+        disponibilidad = reverse('mi_disponibilidad')
+        datos = {'fecha': self.fecha.isoformat(), 'tipo': 'horas'}
+        self.assertContains(
+            self.client.post(disponibilidad, {**datos, 'desde': '10:00', 'hasta': '10:30'}),
+            'Ya tienes una cita',
+        )
+        self.assertRedirects(
+            self.client.post(disponibilidad, {**datos, 'desde': '11:00', 'hasta': '12:00', 'personal': ajena.id_personal_id}),
+            disponibilidad,
+        )
+        bloqueo = BloqueoAgenda.objects.get()
+        self.assertEqual(bloqueo.personal_id, propia.id_personal_id)
+        publico = Client()
+        agendar = reverse('agendar_cita')
+        def horas(asignacion):
+            respuesta = publico.get(agendar, {'horarios': self.fecha.isoformat(), 'servicio': asignacion.pk})
+            return dict(respuesta.json()['horarios'])
+        self.assertNotIn('11:00', horas(propia))
+        self.assertIn('11:00', horas(ajena))
+        self.assertContains(self.client.get(reverse('agendar_cita_admin'), {'fecha': self.fecha}), '11:00 · Bloqueado')
+        quitar = reverse('quitar_mi_bloqueo', args=[bloqueo.pk])
+        publico.force_login(ajena.id_personal.usuario)
+        self.assertEqual(publico.post(quitar).status_code, 404)
+        publico.logout()
+        self.assertRedirects(self.client.post(quitar), disponibilidad)
+        self.assertIn('11:00', horas(propia))
+
+    def test_desarrollador_asigna_un_grupo_desde_profesionales(self):
+        personal = self.asignaciones[0].id_personal
+        editar = reverse('profesionales_editar', args=[personal.pk])
+        self.client.force_login(self.desarrollador)
+        for url in (reverse('profesional_crear'), editar):
+            self.assertContains(self.client.get(url), 'name="nivel_acceso"', count=1)
+        self.assertRedirects(
+            self.client.post(editar, {
+                'nombre': personal.nombre, 'credenciales': 'Equipo', 'años_experiencia': 1,
+                'id_rol': self.cargo.pk, 'nivel_acceso': GRUPO_DESARROLLADORES,
+            }),
+            reverse('profesionales_admin'),
+        )
+        self.assertTrue(personal.usuario.groups.filter(name=GRUPO_DESARROLLADORES).exists())
+
+    def test_profesional_puede_bloquear_dia_completo_pero_no_un_rango(self):
+        propia, ajena = self.asignaciones
+        self.client.force_login(propia.id_personal.usuario)
+        disponibilidad = reverse('mi_disponibilidad')
+        self.assertNotContains(self.client.get(disponibilidad), 'name="fecha_fin"')
+        inicio = self.fecha + timedelta(days=1)
+        fin = inicio + timedelta(days=2)
+        datos = {'fecha': inicio.isoformat(), 'tipo': 'dia'}
+        self.assertEqual(self.client.post(disponibilidad, {**datos, 'fecha_fin': fin.isoformat()}).status_code, 403)
+        self.assertFalse(BloqueoAgenda.objects.exists())
+        self.assertRedirects(self.client.post(disponibilidad, datos), disponibilidad)
+        self.assertEqual(BloqueoAgenda.objects.filter(personal=propia.id_personal, dia_id=inicio).count(), 1)
+        self.assertFalse(BloqueoAgenda.objects.filter(personal=ajena.id_personal).exists())
+
+    def test_bloqueo_por_rango_requiere_el_grupo_duena(self):
+        superusuario = get_user_model().objects.create_superuser(username='admin-sin-grupo-duena')
+        destino = reverse('configuracion_admin')
+        datos = {
+            'fecha': self.fecha.isoformat(), 'fecha_fin': (self.fecha + timedelta(days=1)).isoformat(), 'tipo': 'dia',
+        }
+        for cuenta in (self.desarrollador, superusuario):
+            with self.subTest(cuenta=cuenta.username):
+                self.client.force_login(cuenta)
+                self.assertNotContains(self.client.get(destino), 'name="fecha_fin"')
+                self.assertEqual(self.client.post(destino, datos).status_code, 403)
+                self.assertFalse(BloqueoAgenda.objects.exists())
+
+    def test_desarrollador_no_puede_asignar_permisos_de_duena(self):
+        personal = self.asignaciones[0].id_personal
+        self.client.force_login(self.desarrollador)
+        editar = reverse('profesionales_editar', args=[personal.pk])
+        self.assertNotContains(self.client.get(editar), f'value="{GRUPO_DUENA}"')
+        respuesta = self.client.post(editar, {
+            'nombre': personal.nombre, 'credenciales': 'Equipo', 'años_experiencia': 1,
+            'id_rol': self.cargo.pk, 'nivel_acceso': GRUPO_DUENA,
+        })
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertIn('nivel_acceso', respuesta.context['form'].errors)
+        self.assertFalse(personal.usuario.groups.filter(name=GRUPO_DUENA).exists())
 
 
 class PasswordRequirementsTests(TestCase):

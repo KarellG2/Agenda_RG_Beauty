@@ -2,7 +2,7 @@
 {% load static %}
 
 {% block title %}Configuración | RG Beauty{% endblock %}
-{% block page_styles %}<link rel="stylesheet" href="{% static 'configuracion-admin.css' %}?v=4">{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{% static 'configuracion-admin.css' %}?v=5">{% endblock %}
 {% block topbar %}{% include "admin_navbar.html" with active_page="configuracion" %}{% endblock %}
 
 {% block content %}
@@ -13,49 +13,7 @@
 
     <div class="configuracion-grid">
         <div class="configuracion-columna">
-            <section class="admin-card configuracion-card" aria-labelledby="titulo-bloquear">
-                <h2 id="titulo-bloquear">Bloquear agenda</h2>
-                <p>El bloqueo aplica a todos los profesionales. Las citas que ya existen se mantienen.</p>
-                <form class="configuracion-form" method="post" action="{% url 'configuracion_admin' %}">
-                    {% csrf_token %}
-                    <input type="hidden" name="accion" value="bloquear">
-                    {{ form_bloqueo.non_field_errors }}
-                    <div class="configuracion-campos">
-                        {% include "includes/campo_reserva.html" with campo=form_bloqueo.fecha %}
-                        {% include "includes/campo_reserva.html" with campo=form_bloqueo.tipo %}
-                    </div>
-                    <div class="configuracion-campos" id="configuracion-horas">
-                        {% include "includes/campo_reserva.html" with campo=form_bloqueo.desde %}
-                        {% include "includes/campo_reserva.html" with campo=form_bloqueo.hasta %}
-                    </div>
-                    {% include "includes/campo_reserva.html" with campo=form_bloqueo.motivo %}
-                    <button class="primary-btn" type="submit">Guardar bloqueo</button>
-                </form>
-            </section>
-
-            <section class="admin-card configuracion-card" aria-labelledby="titulo-bloqueos">
-                <h2 id="titulo-bloqueos">Bloqueos programados</h2>
-                {% if bloqueos %}
-                    <ul class="configuracion-bloqueos">
-                        {% for bloqueo in bloqueos %}
-                            <li>
-                                <div>
-                                    <strong>{{ bloqueo.dia_id|date:'l, j \d\e F \d\e Y'|capfirst }}</strong>
-                                    <span>{% if bloqueo.desde is not None %}{{ bloqueo.desde|time:'H:i' }} a {{ bloqueo.hasta|time:'H:i' }}{% else %}Todo el día{% endif %}</span>
-                                    {% if bloqueo.motivo %}<span>{{ bloqueo.motivo }}</span>{% endif %}
-                                </div>
-                                <form method="post" action="{% url 'quitar_bloqueo_agenda' bloqueo.pk %}">
-                                    {% csrf_token %}
-                                    <button class="btn-outline" type="submit" aria-label="Quitar bloqueo del {{ bloqueo }}">Quitar bloqueo</button>
-                                </form>
-                            </li>
-                        {% endfor %}
-                    </ul>
-                    {% include "includes/paginacion_tabla.html" with pagina=bloqueos etiqueta="Páginas de bloqueos" %}
-                {% else %}
-                    <p class="configuracion-vacio">No hay bloqueos programados.</p>
-                {% endif %}
-            </section>
+            {% include "includes/bloqueos_agenda.html" with ruta_crear="configuracion_admin" ruta_quitar="quitar_bloqueo_agenda" %}
         </div>
 
         <div class="configuracion-columna">
@@ -172,5 +130,5 @@
         </div>
     </div>
 </div>
-<script src="{% static 'configuracion-admin.js' %}" defer></script>
+<script src="{% static 'configuracion-admin.js' %}?v=4" defer></script>
 {% endblock %}
