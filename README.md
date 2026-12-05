@@ -54,6 +54,8 @@ Los estáticos de la aplicación se recopilan con `collectstatic` y WhiteNoise l
 Vincula un Android con SIM a tu cuenta de TextBee y prueba el envío a un número autorizado. Configura `TEXTBEE_API_KEY` en **Environment** del servicio web de Render. El servidor usa el dispositivo predeterminado de TextBee. Puedes seleccionar otro con `TEXTBEE_DEVICE_ID`. El teléfono debe estar conectado y con permiso de envío de SMS. [Guía de TextBee](https://textbee.dev/docs/getting-started)
 
 El código verifica el acceso de clientes, la primera reserva y el cambio de celular desde **Mi cuenta**. Dura cinco minutos y admite hasta cinco intentos. El reenvío tiene una pausa de un minuto y un máximo de cinco envíos por celular por hora. `TEXTBEE_LIMITE_DIARIO` permite ajustar el límite global de solicitudes de envío, que comienza en 45 por día. Las pruebas de Django simulan TextBee.
+
+Para probar manualmente en VS Code, usa cuentas ficticias y configura `DJANGO_DEBUG=True` y `SMS_MODO_CONSOLA=True` en tu `.env` local. Inicia o reinicia `python manage.py runserver`. Al solicitar el código, búscalo en la terminal donde corre Django e ingrésalo en la página. Render usa TextBee con `TEXTBEE_API_KEY` y la opción de consola se desactiva en producción.
 - Render Free suspende el servicio tras un periodo sin tráfico y su base de datos gratuita vence a los 30 días. Guarda un respaldo con `pg_dump` y la URL externa antes del vencimiento. Mantén los archivos de respaldo y las credenciales fuera del repositorio.
 
 ### Respaldo desde el panel

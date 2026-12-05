@@ -180,6 +180,7 @@ MERCADO_PAGO_PUBLIC_URL = os.getenv('MERCADO_PAGO_PUBLIC_URL', '').rstrip('/')
 TEXTBEE_API_KEY = os.getenv('TEXTBEE_API_KEY', '').strip()
 TEXTBEE_DEVICE_ID = os.getenv('TEXTBEE_DEVICE_ID', '').strip()
 TEXTBEE_LIMITE_DIARIO = int(os.getenv('TEXTBEE_LIMITE_DIARIO', '45'))
+SMS_MODO_CONSOLA = os.getenv('SMS_MODO_CONSOLA', '').lower() in ('1', 'true', 'yes')
 
 USE_I18N = True
 

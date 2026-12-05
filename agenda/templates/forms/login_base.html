@@ -41,6 +41,12 @@
                     {{ form.password.errors }}
                 </div>
                 {% endblock %}
+                {% if form.recordar_sesion %}
+                <label class="auth-recordar">
+                    {{ form.recordar_sesion }}
+                    <span>{{ form.recordar_sesion.label }}</span>
+                </label>
+                {% endif %}
                 <button type="submit" class="primary-btn auth-submit">{% block login_boton %}Iniciar sesión{% endblock %}</button>
                 {% block login_acciones %}{% endblock %}
             </form>

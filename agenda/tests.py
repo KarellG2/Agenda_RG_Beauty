@@ -2740,7 +2740,30 @@ class ClienteAccountTests(TestCase):
             str(user.pk),
         )
         self.assertTrue(self.client.session.get_expire_at_browser_close())
+        self.assertEqual(response.cookies['sessionid']['max-age'], '')
         self.assertEqual(Reserva.objects.get().id_cliente, cliente)
+
+    @override_settings(SESSION_COOKIE_AGE=86400)
+    def test_primera_reserva_permite_recordar_sesion_al_verificar(self):
+        verificar = reverse('verificar_codigo')
+        self.assertRedirects(self.reservar(fecha=(timezone.localdate() + timedelta(days=1)).isoformat()), verificar)
+        pantalla = self.client.get(verificar)
+        self.assertContains(pantalla, 'Mantener mi sesión iniciada')
+        self.assertFalse(pantalla.context['form']['recordar_sesion'].value())
+
+        datos = {'recordar_sesion': 'on'}
+        CodigoClienteSMS.objects.all().update(ultimo_envio=timezone.now() - timedelta(minutes=1))
+        self.generador_sms.return_value = 234567
+        respuesta = self.client.post(verificar, {**datos, 'accion': 'reenviar'}, follow=True)
+        self.assertTrue(respuesta.context['form']['recordar_sesion'].value())
+        self.enviar_sms.assert_called_with('+56912345678', '234567')
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+        respuesta = self.client.post(verificar, {**datos, 'codigo': '234567'})
+        self.assertRedirects(respuesta, reverse('ver_citas_cliente'))
+        self.assertFalse(self.client.session.get_expire_at_browser_close())
+        self.assertEqual(respuesta.cookies['sessionid']['max-age'], 86400)
+        self.assertEqual(Reserva.objects.count(), 1)
 
     def crear_cuenta(self, telefono='+56912345678', username='cliente-acceso', nombre='Cliente de prueba'):
         return Cliente.objects.create(
@@ -3071,6 +3094,41 @@ class ClienteAccountTests(TestCase):
 
 @override_settings(TEXTBEE_API_KEY='api-key-de-prueba', TEXTBEE_DEVICE_ID='dispositivo-de-prueba')
 class TextBeeTests(TestCase):
+    @override_settings(PRODUCCION=False, DEBUG=True, SMS_MODO_CONSOLA=True, TEXTBEE_API_KEY='')
+    @patch('agenda.sms._enviar_textbee')
+    @patch('agenda.sms.randbelow', return_value=482731)
+    def test_acceso_local_imprime_codigo_y_exige_validarlo(self, generador, proveedor):
+        usuario = get_user_model().objects.create_user(username='cliente-consola')
+        cliente = Cliente.objects.create(
+            nombre_c='Cliente local', telefono='+56912345678', correo='consola@example.invalid', usuario=usuario,
+        )
+        verificar = reverse('verificar_codigo')
+        with patch('builtins.print') as terminal:
+            respuesta = self.client.post(reverse('login_cliente'), {'telefono': cliente.telefono})
+        terminal.assert_called_once_with(
+            '[RG Beauty SMS local] Celular terminado en 5678 · Código 482731', flush=True,
+        )
+        self.assertRedirects(respuesta, verificar)
+        self.assertNotIn('_auth_user_id', self.client.session)
+        pantalla = self.client.get(verificar)
+        self.assertContains(pantalla, 'Busca el código en la terminal de Django.')
+        self.assertNotContains(pantalla, '482731')
+        self.assertRedirects(
+            self.client.post(verificar, {'codigo': '482731'}), reverse('ver_citas_cliente'),
+        )
+        proveedor.assert_not_called()
+
+    @override_settings(PRODUCCION=True, DEBUG=True, SMS_MODO_CONSOLA=True)
+    @patch('agenda.sms._enviar_textbee')
+    @patch('agenda.sms.randbelow', return_value=482731)
+    def test_produccion_usa_textbee_aunque_se_pida_el_modo_consola(self, generador, proveedor):
+        with patch('builtins.print') as terminal:
+            referencia = sms.emitir_codigo('+56912345678')
+        terminal.assert_not_called()
+        proveedor.assert_called_once_with('+56912345678', '482731')
+        self.assertTrue(sms.consumir_codigo('+56912345678', referencia, '482731'))
+        self.assertFalse(sms.consumir_codigo('+56912345678', referencia, '482731'))
+
     @patch('agenda.sms.HTTPSConnection')
     def test_envio_usa_api_key_y_formato_de_textbee(self, transporte):
         conexion = transporte.return_value

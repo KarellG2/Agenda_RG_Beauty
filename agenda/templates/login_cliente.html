@@ -7,13 +7,9 @@
 <div class="auth-field">
     {{ form.telefono.label_tag }}
     {{ form.telefono }}
-    <small class="auth-ayuda">Te enviaremos un código de 6 dígitos por SMS.</small>
+    <small class="auth-ayuda">{% if sms_en_consola %}El código aparece en la terminal de Django.{% else %}Te enviaremos un código de 6 dígitos por SMS.{% endif %}</small>
     {{ form.telefono.errors }}
 </div>
-<label class="auth-recordar">
-    {{ form.recordar_sesion }}
-    <span>{{ form.recordar_sesion.label }}</span>
-</label>
 {% endblock %}
 {% block login_boton %}Enviarme un código{% endblock %}
 

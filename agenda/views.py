@@ -582,7 +582,12 @@ def _validar_formulario_cita_cliente(form):
     )
 
 
-def _guardar_cita_cliente(request, form, cliente=None):
+def _iniciar_sesion_cliente(request, usuario, *, recordar_sesion=False):
+    login(request, usuario, backend='django.contrib.auth.backends.ModelBackend')
+    request.session.set_expiry(settings.SESSION_COOKIE_AGE if recordar_sesion else 0)
+
+
+def _guardar_cita_cliente(request, form, cliente=None, *, recordar_sesion=False):
     with transaction.atomic():
         if not _validar_formulario_cita_cliente(form):
             return render(request, 'agendar_cita_cliente.html', {'form': form})
@@ -617,8 +622,7 @@ def _guardar_cita_cliente(request, form, cliente=None):
     if request.user.is_staff:
         registrar_accion(request.user, f'Se creó la reserva #{reserva.pk}.')
     if not request.user.is_authenticated:
-        login(request, cliente.usuario, backend='django.contrib.auth.backends.ModelBackend')
-        request.session.set_expiry(0)
+        _iniciar_sesion_cliente(request, cliente.usuario, recordar_sesion=recordar_sesion)
     messages.success(request, 'La cita se guardó correctamente.')
     return redirect('ver_citas_cliente')
 
@@ -1673,30 +1677,38 @@ def verificar_codigo(request):
         request.session.pop(_SESION_SMS, None)
         return redirect('acceso')
 
-    form = CodigoClienteForm()
+    formulario = CodigoReservaClienteForm if flujo == 'reserva' else CodigoClienteForm
+    form = formulario(initial={'recordar_sesion': datos.get('recordar_sesion', False)})
     if request.method == 'POST' and request.POST.get('accion') == 'reenviar':
+        if flujo == 'reserva':
+            datos['recordar_sesion'] = request.POST.get('recordar_sesion') == 'on'
+            request.session.modified = True
         try:
             _iniciar_codigo_cliente(request, flujo, telefono, datos, enviar=bool(referencia))
         except sms.ErrorSMS as error:
             messages.error(request, str(error))
         else:
-            messages.info(request, 'Si el número puede recibir el código, te llegará un nuevo SMS.')
+            if sms.modo_consola():
+                messages.info(request, 'Si el número está asociado a una cuenta, el nuevo código aparecerá en la terminal.')
+            else:
+                messages.info(request, 'Si el número puede recibir el código, te llegará un nuevo SMS.')
         return redirect('verificar_codigo')
     if request.method == 'POST':
-        form = CodigoClienteForm(request.POST)
+        form = formulario(request.POST)
         if form.is_valid() and sms.consumir_codigo(telefono, referencia, form.cleaned_data['codigo']):
             request.session.pop(_SESION_SMS, None)
             if flujo == 'reserva':
                 reserva_form = ReservaClienteForm(datos)
                 if reserva_form.is_valid():
-                    return _guardar_cita_cliente(request, reserva_form)
+                    return _guardar_cita_cliente(
+                        request, reserva_form, recordar_sesion=form.cleaned_data['recordar_sesion'],
+                    )
                 return render(request, 'agendar_cita_cliente.html', {'form': reserva_form})
             if flujo == 'telefono':
                 return _confirmar_cambio_telefono(request, datos)
             cliente = _cliente_para_sms(telefono)
             if cliente and cliente.pk == datos['cliente'] and cliente.usuario_id == datos['usuario']:
-                login(request, cliente.usuario, backend='django.contrib.auth.backends.ModelBackend')
-                request.session.set_expiry(settings.SESSION_COOKIE_AGE if datos.get('recordar_sesion') else 0)
+                _iniciar_sesion_cliente(request, cliente.usuario, recordar_sesion=datos.get('recordar_sesion', False))
                 return redirect(datos['next'] or 'ver_citas_cliente')
             messages.error(request, 'Vuelve a ingresar tu celular para solicitar otro código.')
             return redirect('login_cliente')
@@ -1715,6 +1727,7 @@ def verificar_codigo(request):
         'ayuda_sms': 'Si el número está asociado a una cuenta, llegará un SMS al celular terminado en'
         if flujo == 'login' else 'Enviamos un SMS al celular terminado en',
         'ultimos_digitos': telefono[-4:],
+        'sms_en_consola': sms.modo_consola(),
     })
 
 @require_POST
@@ -1749,7 +1762,9 @@ def login_cliente(request):
                 return redirect('verificar_codigo')
     else:
         form = AutenticacionClienteForm()
-    return render(request, 'login_cliente.html', {'form': form, 'next': destino})
+    return render(request, 'login_cliente.html', {
+        'form': form, 'next': destino, 'sms_en_consola': sms.modo_consola(),
+    })
 
 def registro_cliente(request):
     return redirect('login_cliente')

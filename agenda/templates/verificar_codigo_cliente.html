@@ -7,7 +7,7 @@
 <div class="auth-field">
     {{ form.codigo.label_tag }}
     {{ form.codigo }}
-    <small class="auth-ayuda">{{ ayuda_sms }} •••• {{ ultimos_digitos }}. El código vence en 5 minutos.</small>
+    <small class="auth-ayuda">{% if sms_en_consola %}Busca el código en la terminal de Django.{% else %}{{ ayuda_sms }} •••• {{ ultimos_digitos }}.{% endif %} El código vence en 5 minutos.</small>
     {{ form.codigo.errors }}
 </div>
 {% endblock %}

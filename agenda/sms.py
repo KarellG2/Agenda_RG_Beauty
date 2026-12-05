@@ -23,6 +23,10 @@ class ErrorSMS(Exception):
     pass
 
 
+def modo_consola():
+    return settings.SMS_MODO_CONSOLA and settings.DEBUG and not settings.PRODUCCION
+
+
 def _huella(tipo, valor):
     return salted_hmac(f'rg-beauty.sms.{tipo}', valor, algorithm='sha256').hexdigest()
 
@@ -87,12 +91,16 @@ def _reservar_envio(telefono_hash, referencia, codigo):
 
 
 def emitir_codigo(telefono):
-    if not settings.TEXTBEE_API_KEY:
+    en_consola = modo_consola()
+    if not en_consola and not settings.TEXTBEE_API_KEY:
         raise ErrorSMS(ERROR_ENVIO)
     referencia = uuid4()
     codigo = f'{randbelow(1_000_000):06d}'
     telefono_hash = _huella('telefono', telefono)
     _reservar_envio(telefono_hash, referencia, codigo)
+    if en_consola:
+        print(f'[RG Beauty SMS local] Celular terminado en {telefono[-4:]} · Código {codigo}', flush=True)
+        return str(referencia)
     try:
         _enviar_textbee(telefono, codigo)
     except ErrorSMS:

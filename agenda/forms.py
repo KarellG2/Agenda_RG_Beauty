@@ -771,6 +771,10 @@ class CodigoClienteForm(forms.Form):
         }),
     )
 
+class CodigoReservaClienteForm(CodigoClienteForm):
+    recordar_sesion = forms.BooleanField(label='Mantener mi sesión iniciada', required=False)
+
+
 class ClienteUpdateForm(forms.ModelForm):
     class Meta:
         model = Cliente
