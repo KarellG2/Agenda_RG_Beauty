@@ -43,9 +43,12 @@ class ConfiguracionCorreosForm(forms.ModelForm):
 
     class Meta:
         model = ConfiguracionCorreos
-        fields = ['activa', 'eventos', 'horas_recordatorio']
-        labels = {'activa': 'Enviar notificaciones de citas', 'horas_recordatorio': 'Anticipación del recordatorio (horas)'}
-        widgets = {'horas_recordatorio': forms.NumberInput(attrs={'class': 'admin-field', 'min': 1, 'max': 720})}
+        fields = ['activa', 'eventos', 'anticipacion_recordatorio', 'unidad_recordatorio']
+        labels = {'activa': 'Enviar notificaciones de citas', 'anticipacion_recordatorio': 'Anticipación del recordatorio'}
+        widgets = {
+            'anticipacion_recordatorio': forms.NumberInput(attrs={'class': 'admin-field', 'min': 1, 'max': 720}),
+            'unidad_recordatorio': forms.Select(attrs={'class': 'admin-field', 'aria-label': 'Unidad de anticipación'}),
+        }
 
 
 class CorreoPruebaForm(forms.Form):

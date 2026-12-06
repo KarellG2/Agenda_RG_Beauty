@@ -2449,7 +2449,8 @@ class AdminLoginRedirectTests(TestCase):
             'password': 'test-password',
         })
 
-        self.assertRedirects(response, reverse('agendar_cita_admin'))
+        self.assertRedirects(response, reverse('agendar_cita_admin'), fetch_redirect_response=False)
+        self.assertContains(self.client.get(reverse('agendar_cita_admin')), 'Sesión iniciada correctamente.', count=1)
         self.assertTrue(self.client.session.get_expire_at_browser_close())
 
     def test_equipo_puede_recordar_sesion_durante_14_dias(self):
@@ -3491,28 +3492,33 @@ class CorreosAgendaTests(TestCase):
         aviso.refresh_from_db()
         self.assertEqual(aviso.estado, CorreoAgenda.Estado.INCIERTO)
 
-    def test_admin_configura_eventos_horas_e_historial(self):
+    def test_admin_configura_eventos_minutos_e_historial(self):
         admin = crear_usuario_con_grupo(GRUPO_DUENA, username='admin-correo')
         self.client.force_login(admin)
         url = reverse('configuracion_admin')
         self.assertContains(self.client.get(url), 'Notificaciones por correo')
         respuesta = self.client.post(url, {
-            'accion': 'correos', 'activa': 'on', 'eventos': [CorreoAgenda.Evento.RECORDATORIO], 'horas_recordatorio': 6,
+            'accion': 'correos', 'activa': 'on', 'eventos': [CorreoAgenda.Evento.RECORDATORIO],
+            'anticipacion_recordatorio': 90, 'unidad_recordatorio': 'minutos',
         })
         self.assertRedirects(respuesta, url)
         preferencias = ConfiguracionCorreos.actual()
-        self.assertEqual((preferencias.eventos, preferencias.horas_recordatorio), (['recordatorio'], 6))
+        self.assertEqual(preferencias.eventos, ['recordatorio'])
+        self.assertEqual(preferencias.intervalo_recordatorio, timedelta(minutes=90))
         correos.encolar_cita(self.reserva, correos.Evento.RESERVA)
         self.assertEqual(CorreoAgenda.objects.count(), 0)
-        with patch('agenda.correos.timezone.now', return_value=self.inicio - timedelta(hours=7)):
+        with patch('agenda.correos.timezone.now', return_value=self.inicio - timedelta(minutes=91)):
             self.assertEqual(correos.procesar_correos(), 0)
-        with patch('agenda.correos.timezone.now', return_value=self.inicio - timedelta(hours=5)):
+        with patch('agenda.correos.timezone.now', return_value=self.inicio - timedelta(minutes=89)):
             self.assertEqual(correos.procesar_correos(), 1)
         CorreoAgenda.objects.filter(evento=CorreoAgenda.Evento.RECORDATORIO).update(
             enviado_en=timezone.now() - timedelta(days=1),
         )
-        self.assertRedirects(self.client.post(url, {'accion': 'correos', 'horas_recordatorio': 6}), url)
+        self.assertRedirects(self.client.post(url, {
+            'accion': 'correos', 'anticipacion_recordatorio': 6, 'unidad_recordatorio': 'horas',
+        }), url)
         self.assertFalse(ConfiguracionCorreos.actual().activa)
+        self.assertEqual(ConfiguracionCorreos.actual().intervalo_recordatorio, timedelta(hours=6))
         self.assertRedirects(self.client.post(url, {
             'accion': 'probar_correo', 'destinatario': 'admin@example.invalid',
         }), url)

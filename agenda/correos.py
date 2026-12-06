@@ -265,7 +265,7 @@ def _tomar_correo(pk, ahora, configuracion):
     if correo.evento == Evento.RECORDATORIO and contenido is not None:
         reserva = correo.reserva
         cita = timezone.make_aware(datetime.combine(reserva.fecha, reserva.hora), timezone.get_current_timezone())
-        ventana = cita.astimezone(UTC) - timedelta(hours=configuracion.horas_recordatorio)
+        ventana = cita.astimezone(UTC) - configuracion.intervalo_recordatorio
         if not permitido or ventana > ahora:
             correo.proximo_intento = min(cita, max(ventana, ahora + timedelta(minutes=5)))
             correo.save(update_fields=['proximo_intento'])
@@ -339,7 +339,7 @@ def procesar_correos(limite=10):
 
 
 def _programar_recordatorios(ahora, configuracion):
-    hasta = timezone.localtime(timezone.now() + timedelta(hours=configuracion.horas_recordatorio))
+    hasta = timezone.localtime(timezone.now() + configuracion.intervalo_recordatorio)
     registros = CorreoAgenda.objects.filter(
         reserva_id=OuterRef('pk'), evento__in=(Evento.RESERVA, Evento.REAGENDAMIENTO),
     )

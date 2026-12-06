@@ -20,7 +20,15 @@
             {{ form_correos.eventos }}
             {{ form_correos.eventos.errors }}
         </fieldset>
-        {% include "includes/campo_reserva.html" with campo=form_correos.horas_recordatorio %}
+        <div class="campo-formulario">
+            {{ form_correos.anticipacion_recordatorio.label_tag }}
+            <div class="respaldo-intervalo">
+                {{ form_correos.anticipacion_recordatorio }}
+                {{ form_correos.unidad_recordatorio }}
+            </div>
+            {{ form_correos.anticipacion_recordatorio.errors }}
+            {{ form_correos.unidad_recordatorio.errors }}
+        </div>
         <div class="configuracion-respaldo-acciones">
             <button class="primary-btn" type="submit">Guardar notificaciones</button>
             <a class="btn-outline" href="{% url 'notificaciones_admin' %}">Ver historial</a>

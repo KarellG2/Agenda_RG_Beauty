@@ -1,3 +1,4 @@
+from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import uuid4
 
@@ -509,16 +510,27 @@ def eventos_correo_predeterminados():
 
 
 class ConfiguracionCorreos(models.Model):
+    class Unidad(models.TextChoices):
+        MINUTOS = 'minutos', 'Minutos'
+        HORAS = 'horas', 'Horas'
+
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     activa = models.BooleanField(default=True)
     eventos = models.JSONField(default=eventos_correo_predeterminados, blank=True)
-    horas_recordatorio = models.PositiveSmallIntegerField(
+    anticipacion_recordatorio = models.PositiveSmallIntegerField(
         default=24, validators=[MinValueValidator(1), MaxValueValidator(720)],
     )
+    unidad_recordatorio = models.CharField(max_length=7, choices=Unidad.choices, default=Unidad.HORAS)
+
+    @property
+    def intervalo_recordatorio(self):
+        if self.unidad_recordatorio == self.Unidad.MINUTOS:
+            return timedelta(minutes=self.anticipacion_recordatorio)
+        return timedelta(hours=self.anticipacion_recordatorio)
 
     @classmethod
     def actual(cls):
-        return cls.objects.filter(pk=1).first() or cls(horas_recordatorio=settings.CORREOS_RECORDATORIO_HORAS)
+        return cls.objects.filter(pk=1).first() or cls(anticipacion_recordatorio=settings.CORREOS_RECORDATORIO_HORAS)
 
 
 class Notificacion(models.Model):

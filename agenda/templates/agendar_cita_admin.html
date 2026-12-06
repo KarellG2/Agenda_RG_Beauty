@@ -18,12 +18,6 @@
         <!-- <p>Horarios y estados actualizados desde las mismas citas que aparecen en la vista cliente.</p> -->
     </header>
 
-    {% if messages %}
-        <div class="agenda-messages" role="status" aria-live="polite">
-            {% for message in messages %}<p>{{ message }}</p>{% endfor %}
-        </div>
-    {% endif %}
-
     <form class="toggle-row" method="get" aria-label="Selector de vista">
         <input type="hidden" name="fecha" value="{{ fecha_seleccionada|date:'Y-m-d' }}">
         <input type="hidden" name="cliente" value="{{ cliente_busqueda }}">

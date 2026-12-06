@@ -1,0 +1,195 @@
+RG BEAUTY
+Plan de mantención, continuidad operativa y transferencia efectiva
+Evaluación 4 · Proyecto Integrado de Ingeniería en Informática · INACAP
+Criterio 4.1.4.4 · Orientación técnica interna para la exposición
+Fecha de corte 5 de diciembre de 2026 · America/Santiago
+
+ALCANCE Y ESTADO DE LA EVIDENCIA
+
+El análisis parte de d5a1993 y de los cambios locales observados en la copia de trabajo, incluida la migración 0024_unidad_recordatorio. Debe comprobarse qué commit está Live en Render antes de atribuirle esas mejoras. El documento se limita a la revisión del proyecto y de los resultados ya comunicados. No incorpora nuevas pruebas ni cambios en los componentes de la aplicación.
+
+La conversación registra 165 pruebas aprobadas en cada motor para la versión de integración de correo, y 19 pruebas dirigidas en MySQL para el cambio posterior de minutos/horas y del aviso de sesión. Esos resultados tienen alcances distintos. La primera cifra no certifica la versión local posterior completa. agenda/tests.py contiene los casos automatizados. Los resultados no constituyen por sí solos evidencia de operación en producción.
+
+En Render se observó la recepción del correo de prueba, del enlace de recuperación y de los avisos automáticos de reserva creada y reagendamiento. El usuario informó que cambió la contraseña. Falta documentar si el aviso de enlace usado apareció al volver a abrirlo o justo después del guardado, y registrar el acceso con la nueva contraseña. El equipo reportó SMS funcionales y abono más pago del saldo en Mercado Pago de prueba. Hay un HTTP 500 aislado en un segundo POST de creación de profesional, posterior a un 302. El profesional apareció en la lista. Una prueba local con doble envío produjo un error de validación y una sola cuenta. La causa del fallo en Render sigue sin determinarse sin el traceback.
+
+1. ESTADO ACTUAL DEL SISTEMA
+
+Arquitectura. Monolito web Django con HTML renderizado en servidor y JavaScript para interacciones como selección de horarios, pago y descargas programadas. rg_beauty/urls.py enruta a agenda/views.py y agenda/recuperacion.py. Los formularios validan la entrada en agenda/forms.py y agenda/validators.py. El ORM persiste los datos en los modelos y migraciones de agenda. Los estáticos viven en agenda/static y las vistas HTML en agenda/templates. GitHub es la fuente de despliegue. Render aloja la aplicación y PostgreSQL en servicios separados. La zona horaria de la agenda es America/Santiago.
+
+Entornos y versiones declaradas en el repositorio. requirements.txt fija Django >=5.2.18,<5.3 y mysqlclient 2.3.0 para el entorno local. La versión efectivamente instalada debe comprobarse con python -m django --version y python --version. En Render, render.yaml fija Python 3.12.16 y PostgreSQL 18. requirements-render.txt fija Django 6.1.2, Gunicorn 26.2.0, WhiteNoise 6.12.0, dj-database-url 3.1.2, psycopg 3.3.9 y django-storages 1.14.6 con soporte S3. requirements-base.txt incluye django-axes 9.0.0, PyMySQL 1.2.3, python-dotenv 1.2.4, asgiref 3.13.0, sqlparse 0.6.0 y tzdata 2026.5. build.sh instala, recopila estáticos y aplica migraciones. El Blueprint despliega main con un worker de Gunicorn y dos hilos. El arranque local emplea runserver y .env, producción utiliza variables de Render, HTTPS y DEBUG desactivado.
+
+Funcionalidades. Agenda diaria y semanal, filtros, panel de actividad, reservas, reagendamiento y cancelación, bloqueos del local y del profesional, gestión de clientes, profesionales y servicios, roles, auditoría y porcentaje de abono configurable. Los modelos Reserva, ServicioPersonal, DiaAgenda, BloqueoAgenda, ConfiguracionAbono, PagoAbono y PagoSaldoMercadoPago respaldan esas operaciones. La vista vuelve a validar disponibilidad bajo transacción en _validar_horario_al_guardar. El estado de pagos se conserva según las condiciones fijadas para la reserva. Los roles Dueña, Desarrolladores, Asistentes y profesional vinculado se aplican en agenda/permisos.py y las vistas. La dueña explícitamente asignada puede bloquear rangos. Reserva y pagos verifican identidad y acceso según la ruta.
+
+Integraciones. agenda/mercado_pago.py crea preferencias Checkout Pro, verifica pagos y saldos y valida firma webhook. agenda/sms.py envía por TextBee en producción y admite consola en desarrollo configurado. agenda/correos.py consume Gmail API por HTTPS con OAuth, guarda eventos en CorreoAgenda y programa avisos bajo ConfiguracionCorreos. Cron-job.org ejecuta POST /tareas/correos/ con autorización Bearer. Los avisos de citas y los reintentos dependen del procesador. La prueba y la recuperación pueden intentar envío inmediato. El respaldo de servidor usa django-storages con un bucket S3 compatible, con R2 como opción. No hay evidencia de que ese bucket y su tarea estén activos actualmente.
+
+Dependencias mínimas. Código, versiones compatibles de Python y Django, migraciones, motor de datos, clave Django y cuenta administrativa. Para servicio completo se agregan TextBee y su teléfono Android con SIM, red, permiso y saldo, Gmail y credenciales OAuth, cron de correo, Mercado Pago y su webhook para cobros externos, y almacenamiento independiente más programador para copias fuera del navegador. La falta de una API degrada la función correspondiente, según la sección 3.
+
+2. TRASPASO A LA DUEÑA
+
+1) Inventariar titular, administrador alternativo, correo de recuperación, 2FA y forma de recuperar acceso de cada servicio. Entregar nombres de variables y documentación por separado de los secretos. Registrar quién acepta cada acceso, el entorno y la fecha.
+
+2) GitHub. El repositorio mostrado fue KarellG2/Agenda_RG_Beauty. Se informó que se añadió el correo de soporte. Confirmar que la invitación fue aceptada con la cuenta de GitHub correspondiente. Para control definitivo, transferir el repositorio a una cuenta u organización del negocio o darle permisos de administración según el modelo acordado. Validar acceso a código, historial y releases, protección de main y autorización de Render para desplegar. Tras la aceptación, retirar cuentas de estudiantes o reducirlas a los permisos aprobados. Añadir acceso por correo no equivale a transferir propiedad.
+
+3) Render y PostgreSQL. El acceso comunicado corresponde a la cuenta del equipo. Si Render admite el cambio de método de acceso en esa misma cuenta y se mantiene el espacio, comprobar que Romina puede entrar, administrar servicios, ver PostgreSQL y desplegar antes de retirar el acceso previo. Si el plan admite colaboradores, invitar con rol adecuado conserva los recursos. Si se usa un espacio nuevo, Render no permite mover servicios directamente entre espacios. Crear Blueprint desde el repositorio autorizado, desplegar web y PostgreSQL de destino, restaurar datos y verificar. Conservar la DATABASE_URL del destino, generada por el vínculo con su base. Confirmar URL pública, webhooks, variables y programación. No cerrar el espacio original antes de validar. Para el corte definitivo, acordar una pausa de escrituras, tomar una copia final, restaurar y evitar que ambas URL sigan recibiendo reservas al mismo tiempo.
+
+4) MySQL local. Entregar código, requisitos y .env.example, no el .env real. Instalar entorno virtual y un MySQL compatible, crear esquema de desarrollo, configurar DB_NAME, DB_USER, DB_PASSWORD, DB_HOST y DB_PORT de ese entorno y aplicar migrate. Usar datos ficticios con cargar_demo cuando corresponda. Mantener la instalación local fuera de la operación diaria y separada de la base productiva.
+
+5) Mercado Pago. La cuenta personal usada corresponde a pruebas según lo informado. Los cobros reales deben pertenecer a Romina o al negocio. Crear o configurar una integración propia de Checkout Pro, delegar permisos de colaborador si se requiere asistencia y configurar ambiente, token, secreto webhook y URL pública. Probar abono, pago total, saldo y rechazo de un pago repetido. Si hubiera cobros reales en el sistema anterior, conciliar pendientes y reembolsos antes de retirar sus credenciales. Cambiar el correo de contacto no cambia al titular de los fondos.
+
+6) TextBee. Se solicitó al soporte el cambio de correo, todavía sin confirmación documentada. Validar la cuenta receptora, vincular el Android del negocio con una SIM prepago chilena capaz de enviar SMS y configurar el dispositivo de envío. Cambiar TEXTBEE_API_KEY y TEXTBEE_DEVICE_ID cuando corresponda, probar desde el teléfono nuevo y luego desconectar el anterior y revocar claves antiguas. Mantener cargador, red y saldo. Si cambia solo la SIM, probar que el dispositivo use la SIM correcta.
+
+7) Gmail API y Google Cloud. La bandeja remitente y la cuenta usada por Cron-job.org son rgbeautysupport@gmail.com. Se observó acceso a Google Auth Platform desde soporte. Verificar en IAM la propiedad del proyecto y que Romina pueda gestionar el cliente OAuth y recuperar la bandeja. Si preservan proyecto, cliente y remitente, conservar esa identidad y rotar credenciales cuando corresponda. Si cambian de cuenta remitente o proyecto, autorizar gmail.send con acceso offline y configurar ID, secreto, refresh token y remitente. En Testing, los refresh tokens con este alcance vencen a los siete días. Probar envío y recuperación después de cada renovación. Para la presentación del 17, generar el token el 15 o 16 si se conserva Testing. Para operación permanente, definir publicación o revisión de OAuth según aplique.
+
+8) Cron-job.org. Se configuró en soporte una tarea cada cinco minutos. Se observó la entrega de dos avisos después de activarla. Entregar control de la cuenta y documentar URL, método POST y encabezado Authorization con Bearer. Rotar el token expuesto en la tutela definitiva y guardar el mismo valor en CORREOS_TAREA_TOKEN de Render y la tarea. Si cambia la URL, editar el destino. Evitar que dos instalaciones escriban o envíen desde bases separadas durante el mismo corte.
+
+9) R2 o S3. Crear bucket privado bajo control del negocio, clave limitada al bucket, credenciales independientes por uso y política de conservación. El código admite R2 mediante endpoint S3. Configurar el Cron Job de respaldo independiente y verificar copia con el navegador cerrado y restauración. El historial de correo y la tarea de Cron-job.org no prueban respaldos de servidor.
+
+10) Acceso operativo y secretos. Crear o conservar para Romina una cuenta activa por separado y asignar grupo Dueña. Documentar una cuenta de emergencia controlada por el negocio y limitar el uso cotidiano del superusuario. El código de agenda/permisos.py considera al superusuario administrador, mientras es_duena comprueba el grupo explícito. Validar acceso a configuración y bloqueos por rango. Inventariar DJANGO_SECRET_KEY, entorno y conexión, MERCADO_PAGO_*, TEXTBEE_*, GMAIL_*, CORREOS_* y RG_RESPALDOS_* sin entregar valores en el informe. Revocar accesos de desarrolladores después de verificar las cuentas nuevas y rotar secretos compartidos. Una nueva clave Django invalida firmas y enlaces anteriores y puede cerrar sesiones. Programar el cambio con aviso. Guardar respaldos y credenciales en ubicaciones privadas separadas.
+
+3. CONTINUIDAD OPERATIVA
+
+Cada fila indica prevención | detección | consecuencia | recuperación.
+
+Render caído | Definir responsable y canal de contingencia, conservar release y copia externa | Revisar Events, Logs y estado del proveedor | Web, webhook y cron de correo no disponibles | Confirmar incidente, revisar último despliegue y revertir si es compatible con el esquema. Si hace falta, desplegar Blueprint en destino y restaurar. Registrar reservas recibidas manualmente y conciliarlas antes de reabrir.
+PostgreSQL Free próximo a vencer | Registrar fecha del panel y alertas con margen | Revisar página de la base | Al vencer se pierde disponibilidad y existe riesgo de eliminación | Exportar antes del vencimiento, migrar o actualizar plan, verificar nueva conexión y flujo completo. No depender del eventual período de gracia.
+Pérdida de base | Copia externa, retención y simulacro | Errores de conexión o pérdida de registros | Operación y pagos pueden quedar desalineados | Pausar escrituras, restaurar en destino vacío, medir pérdida respecto de la copia, conciliar citas y pagos posteriores y cambiar la conexión.
+PC apagado o sesión cerrada | Para autonomía usar respaldo de servidor | Ausencia de nuevos archivos locales | Se detienen descargas y tarea interactiva de Windows. Los servicios remotos pueden seguir activos | Encender equipo para copias locales o comprobar el Cron Job y bucket de servidor.
+Teléfono TextBee apagado o sin red | Android dedicado, energía y red | SMS no llega y estado del dispositivo | El acceso o el alta que dependen de OTP quedan afectados | Reconectar, validar heartbeat, probar envío a número controlado y solicitar un código nuevo. Aplicar reemplazo de dispositivo si se perdió.
+Saldo o cupo SMS agotado | Revisar saldo, cuotas y ventanas, mantener recarga | Estado en proveedor y límite diario de la app | Nuevos códigos no llegan | Recargar o esperar restablecimiento de la cuota. Ajustar límites solo según capacidad y pruebas. No entregar acceso sin verificación.
+Gmail API rechaza o no responde | Monitorear historial y destinatarios | Estados Pendiente, Fallido o Por revisar | Avisos y recuperación pueden demorarse, reservas y pagos quedan guardados | Distinguir credencial, cuota y conexión. Reintentar fallos confirmados según la cola y conciliar envíos inciertos en Gmail antes de repetir.
+OAuth vence o se revoca | Inventariar estado de aplicación y fechas | Fallo de renovación en el historial o correo de prueba | No se emiten nuevos tokens útiles | Autorizar de nuevo con la cuenta correcta y gmail.send, reemplazar refresh token o secreto vigente, redesplegar y probar. No publicar credenciales.
+Mercado Pago falla | Supervisar webhook, conciliación y ambientes | Checkout falla o abono sigue pendiente | Cliente no confirma pago o queda pendiente la conciliación | Consultar al proveedor por operación, validar monto, moneda y referencia, verificar webhook. No registrar manualmente un cobro sin evidencia ni pedir que se pague de nuevo sin conciliar.
+Recordatorios no salen | Verificar frecuencia del cron, evento habilitado y anticipación | Revisar historial del cron, respuesta y notificaciones | Citas pueden quedar sin aviso | Corregir URL, POST, token o estado de Gmail, ejecutar una revisión controlada y confirmar que no se avisen citas canceladas.
+Respaldo automático falla | Verificar programador, bucket, permisos, capacidad y alertas | Falta copia reciente o panel marca fallo | Aumenta la pérdida potencial de datos | Tomar copia manual independiente, corregir almacenamiento y ejecutar la tarea. Descargar, abrir e importar una copia en pruebas.
+Romina pierde acceso | MFA, códigos de recuperación y cuenta de emergencia | Fallo de login o pérdida del dispositivo | No puede administrar servicios o agenda | Recuperar desde proveedor titular o cuenta de emergencia autorizada. Revocar sesiones y claves antiguas, restaurar permisos normales y registrar el incidente.
+Desarrolladores dejan el proyecto | Documentación, accesos institucionales y suplente | Ausencia de mantenedor o permisos dependientes de cuentas personales | Actualizaciones e incidentes pueden quedar sin atender | Nombrar responsable técnico, verificar que controla repo y proveedores, aplicar runbooks y retirar accesos que ya no corresponden.
+
+Propuesta a acordar con la dueña. Objetivo de pérdida máxima de datos de 24 horas con copia diaria y recuperación dentro del siguiente día hábil, sujeto a simulacro y a capacidad contratada. Durante la operación manual, registrar solo los datos imprescindibles y una referencia para evitar duplicar citas o cobros al volver al sistema.
+
+4. RESPALDO Y RECUPERACIÓN
+
+Manual. Configuración usa descargar_respaldo en agenda/views.py y escribir_respaldo en agenda/respaldos.py. Descarga por POST autorizado con CSRF y lectura consistente en PostgreSQL o MySQL. También existe el comando respaldar_datos. La descarga contiene un fixture Django JSON comprimido en gzip, no un volcado SQL. Incluye datos de agenda, usuarios, hashes de contraseña, grupos y auditoría serializada. Se excluyen permisos regenerables, programación y registros de copias, códigos y límites SMS y cola/historial de correo. Las sesiones quedan fuera por alcance de las apps exportadas. Configuración de los proveedores, secretos, archivos del bucket e historial de correo requieren un inventario aparte. La restauración conserva las cuentas del respaldo y debe protegerse como información sensible.
+
+Permisos. El README habla de superusuarios. La implementación efectiva de puede_descargar_respaldo delega en es_admin y cubre Dueña, Desarrolladores y superusuarios activos según agenda/permisos.py. Asistentes y profesionales quedan fuera. Confirmar y ajustar los accesos del equipo antes de transferir control de copias.
+
+Programación. respaldo-navegador.js permite minutos u horas y continúa en la misma pestaña navegando por secciones con sesión activa, sujeto a permisos y temporizadores del navegador. programar-respaldo.ps1 usa tarea interactiva de Windows, cifra la URL de conexión con DPAPI y guarda en %LOCALAPPDATA%\RGBeauty\Respaldos. No funciona con el PC apagado. El comando ejecutar_respaldos_programados opera sin navegador, bloquea la ejecución por registro, registra revisiones, permite programación de 1 a 168 horas y espera 15 minutos tras un fallo. En local usa sistema de archivos y en producción bucket S3 compatible bajo rg-beauty/. El README describe un Render Cron Job cada 15 minutos con el comando timeout 30m python manage.py ejecutar_respaldos_programados. El horario del cron es de revisión, el intervalo de copias lo configura la dueña. No hay política automática de purga en el código revisado. Acordar retención, por ejemplo 7 diarias y 4 semanales, según espacio, contratos y protección de datos. Una regla externa que elimine objetos puede dejar entradas visibles en la lista de la app.
+
+Procedimiento de restauración a ensayar en una base aislada. Comandos documentados, no ejecutados para este informe.
+
+  1. Preservar el archivo original, registrar origen, fecha, commit, tamaño y SHA-256. Comprobar lectura gzip y JSON sin imprimir datos. En PowerShell, Get-FileHash -Algorithm SHA256 .\respaldo\rg-beauty-respaldo.json.gz.
+  2. Crear PostgreSQL vacío con su propia credencial y confirmar explícitamente que el nombre y host corresponden al destino. Configurar un web service o entorno administrativo aislado con DJANGO_ENV=production, RENDER_EXTERNAL_HOSTNAME, DJANGO_SECRET_KEY y DATABASE_URL del destino mediante un canal privado. Detener el cron de correos y evitar credenciales externas reales durante el ensayo. Instalar la versión del repositorio compatible con el archivo.
+  3. En el entorno conectado solo al destino, ejecutar:
+
+     python -m pip install -r requirements-render.txt
+     python manage.py check
+     python manage.py migrate --plan
+     python manage.py migrate --noinput
+     python manage.py loaddata "./respaldo/rg-beauty-respaldo.json.gz"
+     python manage.py showmigrations agenda
+
+  4. Revisar conteos de usuarios, clientes, reservas por estado, servicios, profesionales y pagos, y comprobar integridad, permisos de Romina y horarios. Validar que no se envíen avisos reales desde una restauración de prueba. La cola está excluida, pero reservas restauradas que ya eran elegibles para recordatorio pueden volver a ser candidatas si se activa el cron. Revisar el efecto antes del corte.
+  5. Para el corte final, congelar escrituras, tomar copia definitiva, restaurar en un destino preparado, conciliar operaciones desde el punto de copia, restaurar variables externas por separado y reactivar una sola tarea de cada tipo. Confirmar que los usuarios operan en la base nueva. Si se revierte, conciliar también los cambios creados en el destino durante la ventana.
+
+La exportación lógica Django favorece la portabilidad MySQL/PostgreSQL porque serializa modelos, pero requiere migraciones y versiones compatibles. Verificar restricciones, identificadores, fechas, relaciones y condiciones de pago tras cargar. agenda/tests.py incluye un escenario de descarga restaurable. El éxito de las suites en ambos motores no demuestra una migración cruzada de los datos reales. Si se requiere una copia específica de PostgreSQL y el plan permite conexión externa, una alternativa es pg_dump --format=custom seguido de pg_restore sobre una instancia vacía, con conexiones administradas fuera de argumentos compartidos. Un dump SQL de MySQL requiere conversión y no se importa directamente en PostgreSQL. Evitar flush, drop o restauración encima de producción.
+
+5. MATRIZ DE MANTENCIÓN
+
+Clave de columnas · Tipo | Actividad y justificación | Frecuencia | Responsable | Herramientas y recursos | Costo | Prioridad | Procedimiento | Resultado e indicador.
+
+Correctivo | Resolver errores 500 para restablecer altas y reservas | Por incidente | Soporte técnico | Logs Render, entorno aislado, GitHub | Horas por acordar | Alta | Capturar hora, operación y traceback sin secretos, reproducir, corregir y probar antes de desplegar | Operación exitosa, incidente cerrado con evidencia y causa.
+Correctivo | Conciliar pagos ante fallo de webhook para evitar dobles cobros | Por alerta o reclamo | Romina y técnico | Panel de Mercado Pago, historial interno | Tiempo operativo | Crítica | Comparar identificador, monto y estado y resolver una vez | Cero pagos incongruentes sin responsable al cierre.
+Correctivo | Recuperar correo o SMS cuando falle un proveedor | Por alerta | Técnico, con Romina | Historial, paneles API, teléfono de prueba | Tiempo y posibles recargas | Alta | Identificar rechazo, cuota o credencial, corregir y ejecutar prueba controlada | Entrega confirmada, cola pendiente con seguimiento.
+Preventivo | Mantener copias y verificar recuperación | Copia diaria propuesta, simulacro mensual inicial y antes de migraciones | Romina supervisa y técnico restaura | Bucket privado, comando de respaldo, base aislada | Almacenamiento y cron por cotizar | Crítica | Comprobar antigüedad y hash, restaurar fuera de producción, medir tiempos y revisar retención | Última copia dentro del RPO y simulacro dentro del RTO acordado.
+Preventivo | Monitorear disponibilidad, vencimientos y volumen | Diario en operación, revisión semanal | Romina y técnico | Render Events, métricas, Cron-job.org, Gmail y TextBee | Tiempo, monitoreo adicional por cotizar | Alta | Registrar latencia, 5xx, cuota, fecha de vencimiento y última ejecución útil | Incidencias asignadas, tareas exitosas y alertas previas al vencimiento.
+Preventivo | Actualizar parches de dependencias y rotar accesos comprometidos | Mensual y por alerta | Técnico | requirements, avisos de dependencias, ambiente de pruebas y gestor de secretos | Horas por acordar | Alta | Revisar versiones, ejecutar pruebas, desplegar con control y registrar cambios | Dependencias inventariadas y riesgos con plazo, cero secretos compartidos en repositorio.
+Preventivo | Revisar accesos y auditoría | Mensual y ante bajas | Romina y técnico | IAM de proveedores, GitHub, panel RG Beauty | Tiempo operativo | Alta | Comparar titulares y roles con el inventario, retirar cuentas vencidas y revisar acciones relevantes | Accesos sin dueño igual a cero.
+Adaptativo | Renovar o migrar APIs y planes ante cambios del proveedor | Por anuncio y revisión trimestral | Técnico con Romina | Documentación oficial, sandbox, pruebas y presupuesto | Según proveedor y cotización | Alta | Evaluar plazos, ajustar configuración, probar compatibilidad y preparar reversión | Integración verificada antes de la fecha límite.
+Adaptativo | Ajustar capacidad web o base ante crecimiento | Mensual y ante saturación | Técnico | Métricas Render, pruebas de carga controladas y planes | Cotizar capacidad | Media a alta | Medir p95, 5xx, CPU, conexiones y cola; dimensionar con evidencia | Objetivo acordado de agenda, por ejemplo p95 menor a 2 s bajo carga convenida.
+Perfectivo | Mejorar recuperación, mensajes y alertas del panel | Por ciclo trimestral | Técnico y Romina | Feedback, historial, métricas y entorno de pruebas | Horas por acordar | Media | Definir problema y aceptación, prototipar, probar con usuarios y medir | Menos fallos repetidos y tareas completadas sin asistencia.
+Perfectivo | Mejorar conciliación y rendimiento de agenda | Trimestral o ante umbral | Técnico | ORM, planes de ejecución y casos de uso | Por cotizar | Media | Medir antes, limitar consultas y respuesta, validar que filtros y permisos se preserven | p95 y volumen de respuesta mejorados sin regresiones verificadas.
+
+6. CAPACITACIÓN Y TRANSFERENCIA DE CONOCIMIENTOS
+
+Dueña y administradora. Una sesión guiada y otra autónoma. Practicar crear profesional y servicio, agenda y filtros, abono, gestión de una reserva, bloqueo por rango, correo, interpretación del historial y respaldo manual. Entregar guía breve con capturas sin secretos, matriz de roles, inventario de servicios, contactos de soporte, calendario de renovación y procedimiento de contingencia. Aprobación cuando pueda realizar las tareas y explicar qué hacer si un pago o correo queda pendiente.
+
+Profesionales. Demostrar inicio de sesión, recuperación, agenda propia y bloqueo de su disponibilidad. Entregar guía de acceso y aviso de incidentes. Aceptación al completar un recorrido con una cuenta de pruebas y comprobar que solo puede gestionar lo autorizado.
+
+Responsable técnico. Entregar repositorio, arquitectura, variables por entorno, dependencias, procedimiento de despliegue y reversión, esquema y migraciones, protocolo de restauración, runbooks de incidentes y registro de pruebas. Ejecutar un despliegue aislado, restaurar copia y recuperar una integración sin asistencia. Registrar versión, fecha, responsables, resultados y asuntos abiertos.
+
+7. COSTOS Y SOSTENIBILIDAD
+
+Render Free y PostgreSQL Free sirven para la demo. Render documenta suspensión del web tras 15 minutos de inactividad, 750 horas gratuitas al mes por espacio y vencimiento de PostgreSQL gratuito a 30 días. Confirmar fecha real en el panel. Sitio y base persistentes de pago y colaboración multiusuario tienen costos separados. Cotizar con volumen, región y fecha. El Cron Job de servidor tiene cobro propio y el README cita un mínimo mensual; verificar tarifa al contratar. Cron-job.org es un servicio externo de programación y no almacena copias del sistema.
+
+TextBee tiene modalidad gratuita y límites del proveedor. La app configura un tope inicial de 45 envíos diarios y la SIM agrega saldo, reglas y costos del operador. Para continuidad, presupuestar recarga, equipo y un suplente operativo, y evaluar proveedor SMS administrado si sube el volumen o se exige mayor disponibilidad. Gmail API tiene cuotas y condiciones de OAuth. Supervisar el uso y verificar el nivel del proyecto antes de contratar capacidad. Mercado Pago de prueba no representa comisión real. Para producción consultar costo vigente de Checkout Pro, medio de pago, liquidación y reembolso aplicables al negocio.
+
+R2 es opcional y compatible con S3. Medir almacenamiento y operaciones según tamaño de copia y retención. Confirmar límites y facturación vigentes del proveedor antes de activar la copia automática. GitHub y el correo de soporte pueden seguir en los niveles actuales si cubren permisos y seguridad. Posibles gastos adicionales incluyen dominio, administración del correo, soporte técnico y monitoreo. No se fija un total sin cotización. Para escalar, medir primero capacidad de PostgreSQL, latencia, tamaño de respuesta y tiempo de cola; luego evaluar mayor capacidad de base y web, y un procesador dedicado si el proceso HTTP se acerca a sus límites.
+
+Dimensionamiento inicial. TextBee documenta para su plan gratuito un dispositivo activo, 50 mensajes diarios y 300 mensuales. El límite diario de la aplicación no reemplaza ese cupo mensual. Cloudflare documenta para R2 Standard una franquicia mensual de 10 GB-mes, un millón de operaciones clase A y diez millones clase B. Son límites publicados del proveedor, no una confirmación de cobertura ni un presupuesto del proyecto.
+
+8. SEGURIDAD DURANTE EL TRASPASO
+
+Acceso. Django usa contraseñas hasheadas, validadores y Axes para el login del equipo con cinco fallos y una hora de bloqueo configurada. SMS usa código de un solo uso con cinco minutos de vigencia, pausa de reenvío, cuotas e intentos limitados en agenda/sms.py. Su seguridad depende también del número del cliente y del operador. La persistencia es opcional por 14 días. En equipos compartidos, preferir sesión de navegador y cerrar sesión al terminar.
+
+Recuperación. agenda/recuperacion.py valida usuario y correo de recuperación y limita el flujo a profesionales y asistentes elegibles. El token de Django se invalida al cambiar la contraseña y vence en una hora. La respuesta de solicitud es general y la cola limita solicitudes repetidas. La dueña y los desarrolladores requieren un procedimiento de administración separado. Evitar correos desechables o públicos para recuperación. Los enlaces no deben aparecer en capturas ni bitácoras compartidas.
+
+Permisos y privacidad. Verificar acceso a datos propios, delegaciones y estados de cada rol. Limitar descargas de respaldos al personal autorizado y proteger copias con acceso privado, control de retención y registro de quién las recibe. El gzip comprime, no cifra. Evitar que pruebas y capacitación usen datos de clientes reales. Definir políticas de minimización, aviso, conservación e incidentes con el negocio. Esta revisión no es una certificación legal.
+
+Web y pagos. settings.py aplica HTTPS, cookies seguras en producción, HSTS, SAME SITE, protección de sesión, DENY y middleware CSRF. Las plantillas de Django autoescapan texto por defecto y las operaciones comunes usan ORM, formularios y validaciones. Revisar cualquier salida marcada segura y SQL manual al cambiar el código. Los endpoints externos con exención CSRF usan autenticación específica: Bearer para el cron y firma para Mercado Pago. El webhook consulta a Mercado Pago y valida referencia, importe y estado antes de registrar pagos. La suite contiene pruebas de permiso, duplicados, CSRF y concurrencia. Eso no demuestra ausencia de vulnerabilidades.
+
+Rotación y trazabilidad. En el historial del proyecto se compartieron valores de autenticación y enlaces. Inventariar cuál sigue vigente y revocar o renovar los expuestos sin copiar sus valores al informe. Usar gestor de secretos, MFA y credenciales diferenciadas por entorno y proveedor. Registrar quién cambia una clave, fecha, dónde se actualiza y prueba exitosa. Al retirar estudiantes, revisar acceso a Render, GitHub, Google Cloud, correo, TextBee, Mercado Pago, Cron-job.org y almacenamiento, además del grupo Desarrolladores. La auditoría local mediante registrar_accion y RegistrosAuditoria cubre acciones instrumentadas. Para una trazabilidad más completa, conservar logs de proveedores con acceso restringido, revisar retención y registrar cambios de credenciales fuera de la aplicación.
+
+9. CHECKLIST DE ENTREGA DEFINITIVA
+
+Antes
+[ ] Confirmar titular y suplente de cada cuenta y acceso efectivo de Romina.
+[ ] Etiquetar release, registrar commit de producción y verificar migraciones.
+[ ] Descargar respaldo, verificar integridad y completar simulacro aislado.
+[ ] Levantar inventario de variables, proveedores, vencimientos y costos.
+[ ] Validar pago en pruebas, entrega SMS, correo, recuperación y recordatorio en el entorno objetivo.
+[ ] Definir ventana de cambio, pausa de escrituras y procedimiento de reversión.
+
+Durante
+[ ] Entregar documentación, acceso a GitHub, Render, PostgreSQL y proveedores con MFA.
+[ ] Restaurar copia final solo si cambia la base, reconciliar operaciones de la ventana y comprobar conteos.
+[ ] Configurar secretos en el panel correspondiente, probar webhooks y scheduler.
+[ ] Confirmar permisos de Dueña, acceso de emergencia y que el sitio correcto recibe operaciones.
+
+Después
+[ ] Verificar primeras ejecuciones, notificaciones y respaldo con el navegador cerrado.
+[ ] Revocar accesos anteriores y rotar credenciales compartidas sin interrumpir operaciones no conciliadas.
+[ ] Registrar pruebas, fecha, responsable, defectos pendientes, soporte y aceptación.
+[ ] Revisar continuidad a la semana y al primer mes.
+
+Aceptación de Romina
+[ ] Crear un profesional y un servicio y revisar sus permisos.
+[ ] Crear, reagendar y cancelar una cita y comprobar agenda y aviso correspondiente.
+[ ] Validar depósito y saldo en entorno de prueba, y conciliación en el panel.
+[ ] Confirmar SMS desde SIM del negocio, correo, recordatorio y recuperación de una cuenta ficticia.
+[ ] Revisar auditoría, configurar anticipación de avisos y descargar respaldo.
+[ ] Pedir demostración de restauración en entorno aislado y saber a quién escalar.
+
+10. LIMITACIONES Y PENDIENTES REALES
+
+Elemento | Código | Configuración externa y comprobación | Pendiente
+Web y PostgreSQL | Blueprint y migraciones implementados | Servicio activo observado en Render, PostgreSQL de prueba y suites reportadas | Confirmar titularidad, plan definitivo, acceso de Romina y versión live. Revisar fecha de expiración.
+Agenda y pagos | CRUD, disponibilidad, abono y saldo implementados | Pruebas de integración y de concurrencia reportadas, pago de prueba confirmado por usuario | Cobros con cuenta del negocio, conciliación y comportamiento de producción por verificar.
+Login SMS | Implementado y probado con Android del equipo | Cuenta antigua y cambio de correo solicitado, según usuario | Confirmar traspaso, SIM prepago del negocio y prueba de cambio de dispositivo.
+Gmail API | Implementada con cola OAuth y recuperación de profesionales/asistentes | Prueba y avisos recibidos, enlace de restablecimiento entregado | Renovar token de Testing para la demo, comprobar resultado final de recuperación y control IAM de Romina.
+Recordatorios | Implementados con deduplicación y descarte de canceladas. Minutos/horas en cambios locales con migración 0024 | Cron de cinco minutos y entrega de otros avisos comprobados en Render. Comportamiento de ventana probado de forma focalizada en MySQL | Confirmar publicación de 0024 y un recordatorio real completo en Render.
+Respaldo manual y navegador | Implementados, incluyendo restricciones de rol | Prueba automatizada de respaldo, descarga descrita en repo | Ensayar con la dueña una copia real y verificar restauración. Descarga en navegador depende del equipo y sesión.
+Respaldo de servidor | Comando y compatibilidad S3/R2 implementados | Sin evidencia de bucket y Cron Job activos | Configurar, comprobar copia independiente del equipo, validar restauración y definir retención. Purga automática en la app pendiente de implementación si se exige.
+Portabilidad de datos | Fixture lógico y documentación de recuperación disponibles | Pruebas sobre motores separados | Simulacro de recuperación cruzada con copia representativa y revisión de integridad posterior.
+Alta de profesionales | Implementada, error de duplicado validado localmente | Primer alta observada, segundo POST con 500 aislado | Obtener traceback de Render o reproducir en entorno equivalente. No hay causa confirmada.
+Traspaso de control | Roles y auditoría implementados | Invitación GitHub reportada, soporte con acceso a Google Cloud, cron en correo de soporte | Confirmar aceptación, propiedad IAM, titularidad Render, cuenta de cobro y revocación de accesos previos.
+
+REFERENCIAS DE OPERACIÓN Y COSTOS
+
+Repositorio local · README.md, render.yaml, build.sh, requirements*.txt, .env.example, programar-respaldo.ps1, rg_beauty/settings.py, rg_beauty/urls.py, agenda/models.py, agenda/forms.py, agenda/views.py, agenda/permisos.py, agenda/utility.py, agenda/mercado_pago.py, agenda/sms.py, agenda/correos.py, agenda/recuperacion.py, agenda/respaldos.py, agenda/management/commands/, agenda/migrations/ y agenda/tests.py.
+Render Free y PostgreSQL · https://render.com/docs/free
+Transferencias y roles Render · https://render.com/docs/faq y https://render.com/docs/team-members
+Respaldos PostgreSQL y tareas de Render · https://render.com/docs/postgresql-backups y https://render.com/docs/cronjobs
+Checkout Pro Chile y colaboradores · https://www.mercadopago.cl/developers/es/docs/checkout-pro-preferences/go-to-production y https://www.mercadopago.cl/developers/es/docs/collaborators
+TextBee y SIM · https://textbee.dev/docs/faq y https://textbee.dev/docs/getting-started/setting-up-textbee
+Gmail cuotas y OAuth · https://developers.google.com/workspace/gmail/api/guides/quotas y https://developers.google.com/identity/protocols/oauth2#expiration
+Cron-job.org · https://cron-job.org/en/faq/ y https://docs.cron-job.org/rest-api.html
+Cloudflare R2 · https://developers.cloudflare.com/r2/pricing/
