@@ -1,11 +1,8 @@
-{% extends "forms/login_base.html" %}
+{% extends "acceso.html" %}
 
-{% block title %}Acceso de administración | RG Beauty{% endblock %}
-{% block login_titulo %}Acceso de administración{% endblock %}
 {% block login_url %}{% url 'login' %}{% endblock %}
-{% block login_usuario %}Usuario administrador{% endblock %}
+{% block login_usuario %}Usuario{% endblock %}
 
 {% block login_alternativa %}
 <a href="{% url 'recuperar_clave' %}">Olvidé mi contraseña</a>
-<br>¿Eres cliente? <a href="{% url 'login_cliente' %}">Accede a tus citas</a>.
 {% endblock %}

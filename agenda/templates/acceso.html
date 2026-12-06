@@ -1,43 +1,15 @@
-{% extends "base_template.html" %}
-{% load static %}
+{% extends "forms/login_base.html" %}
 
 {% block title %}Iniciar sesión | RG Beauty{% endblock %}
+{% block login_titulo %}Iniciar sesión{% endblock %}
 
-{% block page_styles %}
-<link rel="stylesheet" href="{% static 'acceso.css' %}?v=3">
+{% block login_regreso %}
+<a class="access-inicio" href="{% url 'home' %}"><span aria-hidden="true">←</span> Volver al inicio</a>
 {% endblock %}
 
-{% block topbar %}{% endblock %}
-
-{% block content %}
-<div class="access-page">
-    <section class="access-panel" aria-labelledby="access-title">
-        <header class="access-intro">
-            <img class="access-logo" src="{% static 'assets/Icon.png' %}" alt="RG Beauty" width="112" height="112">
-            <h1 id="access-title">Bienvenida</h1>
-            <a class="access-inicio" href="{% url 'home' %}"><span aria-hidden="true">←</span> Volver al inicio</a>
-        </header>
-
-        <div class="access-opciones">
-            <h2 id="access-opciones-title">Elige cómo ingresar</h2>
-            <nav class="access-roles" aria-labelledby="access-opciones-title">
-                <a class="access-rol access-rol-cliente" href="{% url 'login_cliente' %}">
-                    <span>
-                        <strong>¿Eres cliente?</strong>
-                        <small>Consulta y gestiona tus citas.</small>
-                    </span>
-                    <span class="access-flecha" aria-hidden="true">→</span>
-                </a>
-                <a class="access-rol" href="{% url 'login' %}">
-                    <span>
-                        <strong>¿Eres administrador?</strong>
-                        <small>Entra a la agenda y al panel de gestión.</small>
-                    </span>
-                    <span class="access-flecha" aria-hidden="true">→</span>
-                </a>
-            </nav>
-            <p class="access-reserva">¿Primera vez? <a href="{% url 'agendar_cita' %}">Agenda una cita y tu cuenta se creará automáticamente.</a></p>
-        </div>
-    </section>
-</div>
+{% block login_navegacion %}
+<nav class="access-selector" aria-label="Tipo de acceso">
+    <a href="{% url 'acceso' %}"{% if tipo_acceso == 'cliente' %} aria-current="page"{% endif %}>Soy cliente</a>
+    <a href="{% url 'acceso' %}?tipo=equipo"{% if tipo_acceso == 'equipo' %} aria-current="page"{% endif %}>Soy del equipo</a>
+</nav>
 {% endblock %}

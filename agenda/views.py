@@ -33,7 +33,7 @@ from .permisos import (
     puede_asignar_duena, puede_gestionar_citas,
 )
 from .respaldos import almacenamiento_respaldos, escribir_respaldo, puede_descargar_respaldo
-from .utility import registrar_accion
+from .utility import registrar_accion, registrar_accion_reserva, registrar_pago_reserva
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_post_parameters
@@ -215,6 +215,7 @@ def _pagar_saldo_cliente(request, reserva):
         importe = reserva.saldo_restante
         abono.saldo_pagado += importe
         abono.save(update_fields=['saldo_pagado'])
+        registrar_pago_reserva(reserva, importe, usuario=request.user, saldo=True)
         correos.encolar_pago(reserva, saldo=True, monto=importe)
         messages.success(request, 'El saldo de tu cita quedó pagado.')
         return redirect('ver_citas_cliente')
@@ -292,6 +293,7 @@ def pagar_cita_cliente(request, pk=None):
             reserva.save(update_fields=[
                 'precio_acordado', 'porcentaje_abono_acordado', 'modalidad_pago', 'id_abono', 'estado',
             ])
+            registrar_pago_reserva(reserva, reserva.id_abono.valor, usuario=request.user)
             correos.encolar_pago(reserva)
         messages.success(request, 'Tu cita ha sido confirmada.')
         return redirect('ver_citas_cliente')
@@ -387,6 +389,7 @@ def _reagendar_reserva_cliente(request, reserva):
             ):
                 reserva.save(update_fields=['fecha', 'hora'])
                 if (reserva.fecha, reserva.hora) != horario_anterior:
+                    _registrar_reagendamiento(request.user, reserva, *horario_anterior)
                     correos.encolar_cita(reserva, correos.Evento.REAGENDAMIENTO)
                 messages.success(request, 'Tu cita ha sido reagendada.')
                 return redirect('ver_citas_cliente')
@@ -399,6 +402,17 @@ def _reagendar_reserva_cliente(request, reserva):
         'form': form,
         'reagendar': True,
     })
+
+
+def _registrar_reagendamiento(usuario, reserva, fecha_anterior, hora_anterior):
+    accion = 'Se actualizó el horario de la reserva' if reserva.estado == 'cancelado' else 'Se reagendó la reserva'
+    registrar_accion_reserva(
+        reserva,
+        f'{accion} del {fecha_anterior:%d/%m/%Y} a las {hora_anterior:%H:%M} '
+        f'al {reserva.fecha:%d/%m/%Y} a las {reserva.hora:%H:%M}.',
+        usuario=usuario,
+    )
+
 
 @never_cache
 @requiere_rol(es_usuario_reserva, login_url='login_cliente')
@@ -438,6 +452,7 @@ def reserva_editar(request, pk):
             if not gestion and reserva.id_personal_id != personal_autorizado:
                 return render(request, 'acceso_denegado.html', status=403)
             horario_anterior = (reserva.fecha, reserva.hora, reserva.id_personal_servicio_id)
+            asignacion_anterior = reserva.id_personal_servicio
             estado_anterior = reserva.estado
             activar_reserva = estado_anterior == 'cancelado'
             form = form_class(
@@ -467,12 +482,30 @@ def reserva_editar(request, pk):
                 reserva.save()
                 form.save_m2m()
                 if reserva.estado == 'cancelado' and estado_anterior != 'cancelado':
+                    registrar_accion_reserva(reserva, 'Se canceló la reserva.', usuario=request.user)
                     correos.encolar_cita(reserva, correos.Evento.CANCELACION)
                 elif reserva.estado != 'cancelado' and (horario_nuevo != horario_anterior or activar_reserva):
+                    if activar_reserva:
+                        registrar_accion_reserva(reserva, 'Se reactivó la reserva.', usuario=request.user)
                     correos.encolar_cita(reserva, correos.Evento.REAGENDAMIENTO)
+                if (reserva.fecha, reserva.hora) != horario_anterior[:2]:
+                    _registrar_reagendamiento(request.user, reserva, *horario_anterior[:2])
+                if reserva.id_personal_servicio_id != asignacion_anterior.pk:
+                    asignacion = reserva.id_personal_servicio
+                    registrar_accion_reserva(
+                        reserva,
+                        f'Se actualizó la reserva de {asignacion_anterior.id_servicio.nombre_s} '
+                        f'({asignacion_anterior.id_personal.nombre}) a {asignacion.id_servicio.nombre_s} '
+                        f'({asignacion.id_personal.nombre}).',
+                        usuario=request.user,
+                    )
+                if reserva.estado != estado_anterior and 'cancelado' not in (reserva.estado, estado_anterior):
+                    registrar_accion_reserva(
+                        reserva, f'Se actualizó el estado a {reserva.get_estado_display().lower()}.', usuario=request.user,
+                    )
                 if nuevo_abono:
+                    registrar_pago_reserva(reserva, reserva.id_abono.valor, usuario=request.user)
                     correos.encolar_pago(reserva)
-                registrar_accion(request.user, f'Se actualizó la reserva #{reserva.pk}.')
                 messages.success(request, 'La reserva se actualizó correctamente.')
                 return redirect('reserva_detalle', pk=reserva.pk)
     elif request.method == 'GET':
@@ -509,6 +542,7 @@ def reserva_eliminar(request, pk):
             if reserva.gestionable_por_cliente:
                 reserva.estado = 'cancelado'
                 reserva.save(update_fields=['estado'])
+                registrar_accion_reserva(reserva, 'Se canceló la reserva.', usuario=request.user)
                 correos.encolar_cita(reserva, correos.Evento.CANCELACION)
                 aviso = 'Tu cita ha sido cancelada.'
                 if reserva.id_abono_id and not reserva.id_abono.simulado:
@@ -528,8 +562,8 @@ def reserva_eliminar(request, pk):
         reserva = get_object_or_404(Reserva.objects.select_for_update(), pk=pk)
         if reserva.estado != 'cancelado' and reserva.gestionable_por_cliente:
             correos.encolar_cita(reserva, correos.Evento.CANCELACION)
+        registrar_accion_reserva(reserva, 'Se eliminó la reserva.', usuario=request.user)
         reserva.delete()
-        registrar_accion(request.user, f'Se eliminó la reserva #{pk}.')
     messages.success(request, 'La reserva se eliminó correctamente.')
     return redirect('agendar_cita_admin')
 
@@ -624,10 +658,16 @@ def _guardar_cita_cliente(request, form, cliente=None, *, recordar_sesion=False)
         reserva.id_personal = reserva.id_personal_servicio.id_personal
         reserva.save()
         form.save_m2m()
+        usuario = request.user if gestion else cliente.usuario
+        registrar_accion_reserva(
+            reserva,
+            f'Se creó la reserva de {reserva.id_personal_servicio.id_servicio.nombre_s} '
+            f'para el {reserva.fecha:%d/%m/%Y} a las {reserva.hora:%H:%M}.',
+            usuario=usuario,
+        )
         correos.encolar_cita(reserva, correos.Evento.RESERVA)
 
     if gestion:
-        registrar_accion(request.user, f'Se creó la reserva #{reserva.pk}.')
         messages.success(request, 'La cita se guardó correctamente.')
         return redirect('agendar_cita_admin')
     if not request.user.is_authenticated:
@@ -1749,11 +1789,16 @@ def auditoria_admin(request):
     tipos = {
         'creacion': ('Creación', Q(accion__istartswith='Se creó ')),
         'modificacion': ('Modificación', Q(accion__istartswith='Se actualizó ') | Q(accion__istartswith='Se cambió ')),
+        'reagendamiento': ('Reagendamiento', Q(accion__istartswith='Se reagendó la reserva ')),
+        'cancelacion': ('Cancelación', Q(accion__istartswith='Se canceló la reserva.')),
+        'reactivacion': ('Reactivación', Q(accion__istartswith='Se reactivó la reserva.')),
+        'pago': ('Pagos', Q(accion__istartswith='Se registró un ', reserva_numero__isnull=False)),
         'eliminacion': ('Eliminación', Q(accion__istartswith='Se eliminó ')),
     }
     tipo = request.GET.get('tipo', '')
+    numero = request.GET.get('reserva', '').strip()
     auditoria = (
-        RegistrosAuditoria.objects.select_related('id_personal').order_by('-fecha', '-pk')
+        RegistrosAuditoria.objects.select_related('id_personal', 'cliente_responsable').order_by('-fecha', '-pk')
         .annotate(tipo=Case(
             *(When(condicion, then=Value(etiqueta)) for etiqueta, condicion in tipos.values()),
             default=Value('Otra acción'),
@@ -1763,12 +1808,25 @@ def auditoria_admin(request):
         auditoria = auditoria.filter(tipos[tipo][1])
     else:
         tipo = ''
+    if 0 < len(numero) <= 10 and numero.isascii() and numero.isdecimal() and 0 < int(numero) <= 2147483647:
+        numero = str(int(numero))
+        anteriores = (
+            Q(accion__startswith=f'Se creó la reserva #{numero}.')
+            | Q(accion__startswith=f'Se actualizó la reserva #{numero}.')
+            | Q(accion__startswith=f'Se eliminó la reserva #{numero}.')
+        )
+        auditoria = auditoria.filter(Q(reserva_numero=numero) | anteriores)
+    else:
+        numero = ''
 
     page_obj = Paginator(auditoria, 10).get_page(request.GET.get('page'))
     filas = []
     for registro in page_obj:
         detalle = registro.accion
-        responsable = registro.id_personal.nombre if registro.id_personal_id else ''
+        responsable = registro.responsable or (registro.id_personal.nombre if registro.id_personal_id else '')
+        if registro.cliente_responsable_id:
+            separador = ' · Reserva de ' if responsable == 'Mercado Pago' else ' · '
+            responsable += separador + registro.cliente_responsable.nombre_c
         if not responsable:
             accion, separador, usuario = detalle.rpartition(' · Usuario: ')
             if separador and accion.endswith('.') and usuario:
@@ -1777,6 +1835,7 @@ def auditoria_admin(request):
             'tipo': registro.tipo,
             'detalle': detalle,
             'responsable': responsable,
+            'reserva_numero': registro.reserva_numero,
             'fecha': registro.fecha,
         })
 
@@ -1785,6 +1844,7 @@ def auditoria_admin(request):
         'filas_auditoria': filas,
         'tipos_auditoria': [(clave, etiqueta) for clave, (etiqueta, _) in tipos.items()],
         'tipo_filtro': tipo,
+        'reserva_filtro': numero,
     })
 
 
@@ -1794,12 +1854,15 @@ def acceso_denegado(request):
     return render(request, 'acceso_denegado.html')
 
 
+@require_http_methods(['GET', 'HEAD'])
 def acceso(request):
     if request.user.is_authenticated:
         return redirect(
             'agendar_cita_admin' if es_personal(request.user) else 'agendar_cita'
         )
-    return render(request, 'acceso.html')
+    if request.GET.get('tipo') == 'equipo':
+        return login_view(request)
+    return login_cliente(request)
 
 
 def _destino_login(request):
@@ -1811,6 +1874,7 @@ def _destino_login(request):
     return ''
 
 
+@never_cache
 def login_view(request):
     destino = _destino_login(request)
     if request.user.is_authenticated:
@@ -1835,7 +1899,7 @@ def login_view(request):
             )
     else:
         form = AutenticacionForm()
-    return render(request, 'login_admin.html', {'form': form, 'next': destino})
+    return render(request, 'login_admin.html', {'form': form, 'next': destino, 'tipo_acceso': 'equipo'})
 
 _SESION_SMS = 'codigo_cliente_sms'
 
@@ -1960,7 +2024,7 @@ def login_cliente(request):
     else:
         form = AutenticacionClienteForm()
     return render(request, 'login_cliente.html', {
-        'form': form, 'next': destino, 'sms_en_consola': sms.modo_consola(),
+        'form': form, 'next': destino, 'tipo_acceso': 'cliente', 'sms_en_consola': sms.modo_consola(),
     })
 
 def registro_cliente(request):

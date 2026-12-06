@@ -2,7 +2,7 @@
 {% load static %}
 
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'acceso.css' %}?v=5">
+<link rel="stylesheet" href="{% static 'acceso.css' %}?v=6">
 {% endblock %}
 
 {% block topbar %}{% endblock %}
@@ -15,11 +15,14 @@
                 <img class="access-logo" src="{% static 'assets/Icon.png' %}" alt="" width="112" height="112">
             </a>
             <p class="auth-bienvenida">Bienvenida</p>
-            <a class="access-inicio" href="{% url 'acceso' %}"><span aria-hidden="true">←</span> Elegir tipo de acceso</a>
+            {% block login_regreso %}
+                <a class="access-inicio" href="{% url 'acceso' %}"><span aria-hidden="true">←</span> Volver al acceso</a>
+            {% endblock %}
         </header>
 
         <div class="access-opciones auth-login">
             <h1 id="login-title">{% block login_titulo %}{% endblock %}</h1>
+            {% block login_navegacion %}{% endblock %}
             {% block login_form %}
             <form method="post" action="{% block login_url %}{% endblock %}" class="auth-form">
                 {% csrf_token %}

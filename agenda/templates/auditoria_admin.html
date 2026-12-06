@@ -4,7 +4,7 @@
 {% block title %}Auditoría | RG Beauty{% endblock %}
 
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'auditoria.css' %}?v=3">
+<link rel="stylesheet" href="{% static 'auditoria.css' %}?v=4">
 {% endblock %}
 
 {% block topbar %}
@@ -18,11 +18,21 @@
         <h1 class="admin-section-title" id="audit-title">Auditoría</h1>
 
         <nav class="audit-filters" aria-label="Filtrar por tipo de acción">
-            <a class="toggle-tab{% if not tipo_filtro %} active{% endif %}" href="{% url 'auditoria_admin' %}"{% if not tipo_filtro %} aria-current="page"{% endif %}>Todas</a>
+            <a class="toggle-tab{% if not tipo_filtro %} active{% endif %}" href="{% if reserva_filtro %}?reserva={{ reserva_filtro }}{% else %}{% url 'auditoria_admin' %}{% endif %}"{% if not tipo_filtro %} aria-current="page"{% endif %}>Todas</a>
             {% for clave, etiqueta in tipos_auditoria %}
                 <a class="toggle-tab{% if tipo_filtro == clave %} active{% endif %}" href="{% querystring tipo=clave page=None %}"{% if tipo_filtro == clave %} aria-current="page"{% endif %}>{{ etiqueta }}</a>
             {% endfor %}
         </nav>
+
+        <form class="audit-search" method="get">
+            {% if tipo_filtro %}<input type="hidden" name="tipo" value="{{ tipo_filtro }}">{% endif %}
+            <div>
+                <label for="auditoria-reserva">Número de reserva</label>
+                <input class="admin-field" id="auditoria-reserva" name="reserva" type="text" inputmode="numeric" pattern="[0-9]{1,10}" maxlength="10" value="{{ reserva_filtro }}">
+            </div>
+            <button class="primary-btn" type="submit">Buscar</button>
+            {% if reserva_filtro %}<a class="btn-outline" href="{% if tipo_filtro %}?tipo={{ tipo_filtro }}{% else %}{% url 'auditoria_admin' %}{% endif %}">Limpiar reserva</a>{% endif %}
+        </form>
 
         {% if filas_auditoria %}
             <p class="admin-table-scroll-help">Desliza la tabla para ver todas las columnas.</p>
@@ -32,6 +42,7 @@
                         <tr>
                             <th scope="col">Tipo de acción</th>
                             <th scope="col">Detalle</th>
+                            <th scope="col">Reserva</th>
                             <th scope="col">Responsable</th>
                             <th scope="col">Fecha y hora</th>
                         </tr>
@@ -41,6 +52,7 @@
                             <tr>
                                 <td><span class="audit-type" data-tipo="{{ fila.tipo|slugify }}">{{ fila.tipo }}</span></td>
                                 <td>{{ fila.detalle }}</td>
+                                <td>{% if fila.reserva_numero %}<a href="{% querystring reserva=fila.reserva_numero tipo=None page=None %}">#{{ fila.reserva_numero }}</a>{% else %}—{% endif %}</td>
                                 <td>{{ fila.responsable|default:"Sin registro" }}</td>
                                 <td><time datetime="{{ fila.fecha|date:'c' }}">{{ fila.fecha|date:"d-m-Y, H:i" }}</time></td>
                             </tr>
@@ -50,7 +62,7 @@
             </div>
         {% else %}
             <div class="admin-card admin-empty-state" role="status">
-                {% if tipo_filtro %}No hay registros de este tipo.{% else %}No hay registros de auditoría disponibles.{% endif %}
+                {% if tipo_filtro or reserva_filtro %}No hay registros para esta búsqueda.{% else %}No hay registros de auditoría disponibles.{% endif %}
             </div>
         {% endif %}
 

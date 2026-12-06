@@ -607,6 +607,9 @@ class RegistrosAuditoria(models.Model):
     id_registro = models.AutoField(primary_key=True)
     accion = models.TextField(max_length=255)
     fecha = models.DateTimeField(auto_now_add=True)
+    reserva_numero = models.PositiveIntegerField(null=True, blank=True, db_index=True)
+    responsable = models.CharField(max_length=150, blank=True, default='')
+    cliente_responsable = models.ForeignKey(Cliente, on_delete=models.SET_NULL, null=True, blank=True)
 
     id_personal = models.ForeignKey(
         Personal,

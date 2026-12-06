@@ -1437,6 +1437,9 @@ class ReservaCrudTests(TestCase):
         self.assertEqual(self.reserva.fecha.isoformat(), '2027-01-16')
         self.assertEqual(list(self.reserva.etiquetas.all()), [self.etiqueta])
         self.assertEqual(self.reserva.id_cliente, self.cliente)
+        registro = RegistrosAuditoria.objects.get(reserva_numero=self.reserva.pk)
+        self.assertEqual(registro.cliente_responsable, self.cliente)
+        self.assertIn('15/01/2027 a las 10:00 al 16/01/2027 a las 10:00', registro.accion)
         aviso = CorreoAgenda.objects.get(reserva=self.reserva, evento=CorreoAgenda.Evento.REAGENDAMIENTO)
         self.assertIn('16/01/2027', aviso.mensaje)
         self.assertIn('10:00', aviso.mensaje)
@@ -1506,6 +1509,9 @@ class ReservaCrudTests(TestCase):
         self.assertEqual(self.reserva.estado, 'cancelado')
         self.client.post(url)
         self.assertEqual(CorreoAgenda.objects.filter(reserva=self.reserva, evento=CorreoAgenda.Evento.CANCELACION).count(), 1)
+        registro = RegistrosAuditoria.objects.get(reserva_numero=self.reserva.pk)
+        self.assertEqual(registro.accion, 'Se canceló la reserva.')
+        self.assertEqual(registro.cliente_responsable, self.cliente)
 
     def test_admin_puede_eliminar_reserva_y_deja_rastro_en_auditoria(self):
         admin = crear_usuario_con_grupo(GRUPO_DESARROLLADORES, username='gestion-reservas')
@@ -1516,7 +1522,38 @@ class ReservaCrudTests(TestCase):
         response = self.client.post(eliminar)
         self.assertRedirects(response, reverse('agendar_cita_admin'))
         self.assertFalse(Reserva.objects.filter(pk=self.reserva.pk).exists())
-        self.assertContains(self.client.get(reverse('auditoria_admin')), 'Se eliminó la reserva')
+        RegistrosAuditoria.objects.create(accion=f'Se creó la reserva #{self.reserva.pk}. · Usuario: cuenta-anterior')
+        RegistrosAuditoria.objects.create(accion=f'Se creó la reserva #{self.reserva.pk}1.')
+        historial = self.client.get(reverse('auditoria_admin'), {'reserva': self.reserva.pk})
+        self.assertContains(historial, 'Se eliminó la reserva')
+        self.assertContains(historial, 'gestion-reservas')
+        self.assertContains(historial, 'cuenta-anterior')
+        self.assertEqual(len(historial.context['filas_auditoria']), 2)
+
+    def test_auditoria_distingue_registro_manual_y_cambios_de_reserva(self):
+        admin = crear_usuario_con_grupo(GRUPO_DESARROLLADORES, username='gestora-auditoria')
+        self.client.force_login(admin)
+        otra_asignacion = ServicioPersonal.objects.create(
+            id_personal=self.personal, id_servicio=Servicio.objects.create(nombre_s='Pedicure CRUD'),
+            duracion_aproximada=45, precio=18000,
+        )
+        editar = reverse('reserva_editar', args=[self.reserva.pk])
+        datos = {'id_personal_servicio': otra_asignacion.pk, 'fecha': '2027-01-15', 'hora': '10:00'}
+        self.assertEqual(self.client.post(editar, {**datos, 'estado': 'confirmado'}).status_code, 302)
+        self.assertEqual(self.client.post(editar, {**datos, 'estado': 'confirmado'}).status_code, 302)
+        self.assertEqual(self.client.post(editar, {**datos, 'estado': 'cancelado'}).status_code, 302)
+        self.assertEqual(self.client.post(editar, {**datos, 'estado': 'confirmado'}).status_code, 302)
+
+        registros = RegistrosAuditoria.objects.filter(reserva_numero=self.reserva.pk)
+        self.assertEqual(registros.count(), 5)
+        self.assertEqual(set(registros.values_list('responsable', flat=True)), {'gestora-auditoria'})
+        url = reverse('auditoria_admin')
+        pagos = self.client.get(url, {'reserva': self.reserva.pk, 'tipo': 'pago'})
+        self.assertContains(pagos, 'abono de 3600.00 CLP (registrado manualmente)')
+        self.assertEqual(len(pagos.context['filas_auditoria']), 1)
+        cambios = self.client.get(url, {'reserva': self.reserva.pk, 'tipo': 'modificacion'})
+        self.assertContains(cambios, 'Manicure CRUD (Profesional CRUD) a Pedicure CRUD (Profesional CRUD)')
+        self.assertContains(self.client.get(url, {'tipo': 'reactivacion'}), 'Se reactivó la reserva.')
 
     def test_abono_simulado_confirma_y_permite_reagendar_y_cancelar(self):
         pagar = reverse('pagar_cita_cliente')
@@ -1576,6 +1613,9 @@ class ReservaCrudTests(TestCase):
         self.assertEqual(self.reserva.id_abono.valor, 3600)
         self.assertEqual(self.reserva.id_abono.saldo_pagado, 14400)
         self.assertEqual(self.reserva.saldo_restante, 0)
+        registros = RegistrosAuditoria.objects.filter(reserva_numero=self.reserva.pk, cliente_responsable=self.cliente)
+        self.assertEqual(registros.count(), 2)
+        self.assertTrue(registros.filter(accion='Se registró un pago del saldo de 14400.00 CLP (simulado).').exists())
 
     @override_settings(PRODUCCION=False)
     def test_pago_total_confirma_la_cita_y_deja_saldo_cero(self):
@@ -1592,6 +1632,8 @@ class ReservaCrudTests(TestCase):
         self.assertEqual(self.reserva.estado, 'confirmado')
         self.assertEqual(self.reserva.id_abono.valor, 18000)
         self.assertEqual(self.reserva.saldo_restante, 0)
+        registro = RegistrosAuditoria.objects.get(reserva_numero=self.reserva.pk)
+        self.assertEqual(registro.accion, 'Se registró un pago total de 18000.00 CLP (simulado).')
         aviso = CorreoAgenda.objects.get(reserva=self.reserva, evento=CorreoAgenda.Evento.TOTAL)
         self.assertIn('$18.000,00 CLP', aviso.mensaje)
 
@@ -1752,6 +1794,14 @@ class ReservaCrudTests(TestCase):
         self.assertEqual(self.client.post(webhook, headers=encabezados).status_code, 200)
         self.reserva.refresh_from_db()
         self.assertEqual(self.reserva.id_abono_id, abono_id)
+        registro = RegistrosAuditoria.objects.get(reserva_numero=self.reserva.pk)
+        self.assertEqual(registro.responsable, 'Mercado Pago')
+        self.assertEqual(registro.cliente_responsable, self.cliente)
+        self.assertEqual(registro.accion, 'Se registró un abono de 3600.00 CLP (validado por Mercado Pago).')
+        admin = crear_usuario_con_grupo(GRUPO_DUENA, username='auditoria-pagos')
+        self.client.force_login(admin)
+        self.assertContains(self.client.get(reverse('auditoria_admin'), {'tipo': 'pago'}),
+                            'Mercado Pago · Reserva de Cliente CRUD')
         aviso = CorreoAgenda.objects.get(reserva=self.reserva, evento=CorreoAgenda.Evento.ABONO)
         self.assertIn('$3.600,00 CLP', aviso.mensaje)
         self.assertIn('$14.400,00 CLP', aviso.mensaje)
@@ -1851,6 +1901,8 @@ class ReservaCrudTests(TestCase):
         self.assertEqual(checkout.pago_mercado_pago, '2345')
         self.assertEqual(self.reserva.id_abono.saldo_pagado, 19200)
         self.assertEqual(self.reserva.saldo_restante, 0)
+        registro = RegistrosAuditoria.objects.get(reserva_numero=self.reserva.pk)
+        self.assertEqual(registro.accion, 'Se registró un pago del saldo de 19200.00 CLP (validado por Mercado Pago).')
         aviso = CorreoAgenda.objects.get(reserva=self.reserva, evento=CorreoAgenda.Evento.SALDO)
         self.assertIn('$19.200,00 CLP', aviso.mensaje)
         self.assertIn('totalmente pagada', aviso.mensaje)
@@ -2724,15 +2776,26 @@ class AdminLoginRedirectTests(TestCase):
         self.assertContains(response, '¿Quieres agendar una cita?')
         self.assertContains(response, f'href="{reverse("agendar_cita")}"')
 
-    def test_pagina_de_acceso_ofrece_login_admin_cliente_y_registro(self):
-        response = self.client.get(reverse('acceso'))
+    def test_acceso_unificado_muestra_el_formulario_del_tipo_elegido(self):
+        url = reverse('acceso')
+        cliente = self.client.get(url)
+        equipo = self.client.get(url, {'tipo': 'equipo'})
 
-        self.assertContains(response, '¿Eres administrador?')
-        self.assertContains(response, '¿Eres cliente?')
-        self.assertContains(response, reverse('login'))
-        self.assertContains(response, reverse('login_cliente'))
-        self.assertContains(response, 'Agenda una cita y tu cuenta se creará automáticamente.')
-        self.assertNotContains(response, 'Crea tu cuenta')
+        for pagina in (cliente, equipo):
+            self.assertContains(pagina, 'Soy cliente')
+            self.assertContains(pagina, 'Soy del equipo')
+            self.assertContains(pagina, 'aria-current="page"', count=1)
+
+        self.assertContains(cliente, f'action="{reverse("login_cliente")}"')
+        self.assertContains(cliente, 'name="telefono"')
+        self.assertContains(cliente, 'Agenda una cita y se creará automáticamente.')
+        self.assertNotContains(cliente, 'Olvidé mi contraseña')
+        self.assertNotContains(cliente, 'name="password"')
+
+        self.assertContains(equipo, f'action="{reverse("login")}"')
+        self.assertContains(equipo, 'name="password"')
+        self.assertContains(equipo, 'Olvidé mi contraseña')
+        self.assertNotContains(equipo, 'name="telefono"')
 
     def test_dashboard_usa_navegacion_admin_compartida(self):
         self.client.force_login(self.admin)
@@ -2818,6 +2881,9 @@ class ClienteAccountTests(TestCase):
         self.assertTrue(self.client.session.get_expire_at_browser_close())
         self.assertEqual(response.cookies['sessionid']['max-age'], '')
         self.assertEqual(Reserva.objects.get().id_cliente, cliente)
+        registro = RegistrosAuditoria.objects.get(reserva_numero=Reserva.objects.get().pk)
+        self.assertEqual(registro.cliente_responsable, cliente)
+        self.assertIn('Se creó la reserva de Manicure', registro.accion)
         aviso = CorreoAgenda.objects.get(cliente=cliente, evento=CorreoAgenda.Evento.RESERVA)
         for dato in ('Manicure', 'Profesional', '15/01/2027', '10:00', '$18.000,00 CLP'):
             self.assertIn(dato, aviso.mensaje)
@@ -3283,6 +3349,10 @@ class PermisosEquipoTests(TestCase):
         )
         self.reserva.refresh_from_db()
         self.assertEqual(self.reserva.estado, 'cancelado')
+        registros = RegistrosAuditoria.objects.filter(reserva_numero=self.reserva.pk)
+        self.assertEqual(registros.count(), 2)
+        self.assertTrue(registros.filter(accion__startswith='Se actualizó el horario de la reserva').exists())
+        self.assertEqual(registros.get(accion='Se canceló la reserva.').responsable, self.asistente.get_username())
 
     def test_asistente_edita_contacto_sin_cambiar_el_numero_de_acceso(self):
         self.client.force_login(self.asistente)
