@@ -1006,7 +1006,7 @@ class ServicioAdminTests(TestCase):
         )
 
 
-@override_settings(TEXTBEE_API_KEY='textbee-pruebas')
+@override_settings(TEXTBEE_API_KEY='textbee-pruebas', TEXTBEE_LIMITE_DIARIO=45, SMS_MODO_CONSOLA=False)
 class ClienteReservaTests(TestCase):
     def setUp(self):
         user = get_user_model().objects.create_user(
@@ -1975,7 +1975,7 @@ class ReservaConcurrenciaTests(TransactionTestCase):
     def test_rechaza_dos_reservas_simultaneas_con_traslape(self):
         self.comprobar_competencia_por_horario(('10:00', '11:00'))
 
-    @override_settings(TEXTBEE_API_KEY='textbee-pruebas')
+    @override_settings(TEXTBEE_API_KEY='textbee-pruebas', TEXTBEE_LIMITE_DIARIO=45, SMS_MODO_CONSOLA=False)
     @patch('agenda.sms.randbelow', return_value=482731)
     @patch('agenda.sms._enviar_textbee')
     def comprobar_competencia_por_horario(self, horarios, enviar, generador):
@@ -2839,7 +2839,6 @@ class AdminLoginRedirectTests(TestCase):
         self.assertIn('Cerrar sesión', header)
 
 
-@override_settings(TEXTBEE_API_KEY='textbee-pruebas')
 class ConsultaDjangoTests(TestCase):
     def setUp(self):
         self.clave = 'ClaveDueña!27'
@@ -2893,6 +2892,7 @@ class ConsultaDjangoTests(TestCase):
         self.assertEqual(cliente.get(reverse('admin:auth_user_changelist')).status_code, 200)
 
 
+@override_settings(TEXTBEE_API_KEY='textbee-pruebas', TEXTBEE_LIMITE_DIARIO=45, SMS_MODO_CONSOLA=False)
 class ClienteAccountTests(TestCase):
     def setUp(self):
         self.enviar_sms = self.enterContext(patch('agenda.sms._enviar_textbee'))
@@ -3303,7 +3303,9 @@ class ClienteAccountTests(TestCase):
         )
 
 
-@override_settings(TEXTBEE_API_KEY='api-key-de-prueba', TEXTBEE_DEVICE_ID='dispositivo-de-prueba')
+@override_settings(
+    TEXTBEE_API_KEY='api-key-de-prueba', TEXTBEE_DEVICE_ID='dispositivo-de-prueba', TEXTBEE_LIMITE_DIARIO=45,
+)
 class TextBeeTests(TestCase):
     @override_settings(PRODUCCION=False, DEBUG=True, SMS_MODO_CONSOLA=True, TEXTBEE_API_KEY='')
     @patch('agenda.sms._enviar_textbee')

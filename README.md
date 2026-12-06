@@ -13,9 +13,12 @@ py -3.12 -m venv env
 
 En una instalación nueva, copia `.env.example` a `.env`. Completa `DJANGO_SECRET_KEY` y las variables `DB_*` con los datos de tu base local. Para generar una clave, ejecuta `python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"` dentro del entorno virtual.
 
+Inicia MySQL 8.0 y ejecuta el archivo completo [`schema_agenda.sql`](schema_agenda.sql) desde MySQL Workbench con una cuenta que pueda crear bases de datos. El archivo instala `sistema_reservas` con sus tablas, relaciones y metadatos iniciales de Django.
+
+Si `sistema_reservas` ya existe, elige un nombre libre y úsalo en `CREATE DATABASE`, `USE` y en la variable `DB_NAME` de `.env`. Para actualizar una instalación después de incorporar nuevas migraciones, ejecuta `manage.py migrate`.
+
 ```powershell
 .\env\Scripts\python.exe manage.py check
-.\env\Scripts\python.exe manage.py migrate
 .\env\Scripts\python.exe manage.py runserver
 ```
 
