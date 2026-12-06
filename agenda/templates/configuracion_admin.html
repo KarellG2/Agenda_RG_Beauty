@@ -9,6 +9,9 @@
 <div class="admin-section-page configuracion-page">
     <header class="agenda-header">
         <h1>Configuración</h1>
+        {% if puede_consultar_django %}
+            <a class="btn-outline" href="{% url 'confirmar_admin_django' %}">Ver base de datos Django</a>
+        {% endif %}
     </header>
 
     <div class="configuracion-grid">

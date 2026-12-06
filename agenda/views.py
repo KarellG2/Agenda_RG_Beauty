@@ -33,6 +33,9 @@ from .permisos import (
     puede_asignar_duena, puede_gestionar_citas,
 )
 from .respaldos import almacenamiento_respaldos, escribir_respaldo, puede_descargar_respaldo
+from .seguridad_acceso import (
+    confirmar_sesion_django, nombre_login_equipo, puede_administrar_django, puede_consultar_django,
+)
 from .utility import registrar_accion, registrar_accion_reserva, registrar_pago_reserva
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
@@ -879,6 +882,7 @@ def _mostrar_configuracion(request, form_bloqueo=None, form_abono=None, form_res
         ),
         'bloqueos': Paginator(bloqueos, 10).get_page(request.GET.get('page')),
         'puede_descargar_respaldo': acceso_respaldo,
+        'puede_consultar_django': puede_consultar_django(request.user),
         'form_correos': form_correos if form_correos is not None else ConfiguracionCorreosForm(
             instance=ConfiguracionCorreos.actual(),
         ),
@@ -928,6 +932,27 @@ def configuracion_admin(request):
     if form.is_valid() and _guardar_bloqueos(request, form):
         return redirect('configuracion_admin')
     return _mostrar_configuracion(request, form_bloqueo=form)
+
+
+@never_cache
+@requiere_rol(puede_consultar_django)
+@require_http_methods(['GET', 'POST'])
+@sensitive_post_parameters('password')
+def confirmar_admin_django(request):
+    panel_tecnico = request.GET.get('panel') == 'administracion'
+    if panel_tecnico and not puede_administrar_django(request.user):
+        return render(request, 'acceso_denegado.html', status=403)
+
+    form = ConfirmarAdminDjangoForm(request.POST if request.method == 'POST' else None)
+    if request.method == 'POST' and form.is_valid():
+        usuario = authenticate(request, username=request.user.get_username(), password=form.cleaned_data['password'])
+        if usuario is not None and usuario.pk == request.user.pk:
+            confirmar_sesion_django(request)
+            registrar_accion(request.user, 'Se confirmó el acceso al panel de Django.')
+            return redirect('admin:index' if panel_tecnico else 'consulta_django:index')
+        form.add_error('password', 'No se pudo confirmar tu contraseña.')
+
+    return render(request, 'confirmar_admin_django.html', {'form': form})
 
 
 def _actualizar_correos(request):
@@ -1885,7 +1910,7 @@ def login_view(request):
     if request.method == 'POST':
         form = AutenticacionForm(request.POST)
         if form.is_valid():
-            nombre = form.cleaned_data['nombre']
+            nombre = nombre_login_equipo(form.cleaned_data['nombre'])
             password = form.cleaned_data['password']
             user = authenticate(request, username=nombre, password=password)
             if user is not None and es_personal(user):

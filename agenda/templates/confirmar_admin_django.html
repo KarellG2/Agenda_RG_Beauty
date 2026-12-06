@@ -1,0 +1,21 @@
+{% extends "forms/login_base.html" %}
+
+{% block title %}Confirmar acceso | RG Beauty{% endblock %}
+{% block login_titulo %}Confirma tu acceso{% endblock %}
+{% block login_url %}{% url 'confirmar_admin_django' %}{% if request.GET.panel == 'administracion' %}?panel=administracion{% endif %}{% endblock %}
+
+{% block login_regreso %}
+<a class="access-inicio" href="{% url 'configuracion_admin' %}"><span aria-hidden="true">←</span> Volver a Configuración</a>
+{% endblock %}
+
+{% block login_campos %}
+<div class="auth-field">
+    {{ form.password.label_tag }}
+    {{ form.password }}
+    <small class="auth-ayuda">Ingresa tu contraseña otra vez para abrir el panel de Django.</small>
+    {{ form.password.errors }}
+</div>
+{% endblock %}
+
+{% block login_boton %}Confirmar y abrir panel{% endblock %}
+{% block login_alternativa %}<a href="{% url 'configuracion_admin' %}">Cancelar</a>{% endblock %}

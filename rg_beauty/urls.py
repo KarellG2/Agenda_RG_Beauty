@@ -18,11 +18,13 @@ from django.contrib import admin
 from django.urls import path
 from django.views.generic import TemplateView
 from agenda import views
+from agenda.admin import consulta_django
 from agenda.recuperacion import ConfirmarRecuperacion, SolicitarRecuperacion
 
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('base-de-datos-django/', consulta_django.urls),
     path('', views.home, name='home'),
     path('landing_cliente/', views.landing_cliente, name='landing_cliente'),
     path('agendar_cita/', views.agendar_cita, name='agendar_cita'),
@@ -36,6 +38,7 @@ urlpatterns = [
     path('vista_administracion/', views.vista_administracion, name='vista_administracion'),
     path('vista_administracion/respaldo/', views.descargar_respaldo, name='descargar_respaldo'),
     path('configuracion/', views.configuracion_admin, name='configuracion_admin'),
+    path('configuracion/base-de-datos/', views.confirmar_admin_django, name='confirmar_admin_django'),
     path('configuracion/bloqueos/<int:pk>/quitar/', views.quitar_bloqueo_agenda, name='quitar_bloqueo_agenda'),
     path('mi-disponibilidad/', views.mi_disponibilidad, name='mi_disponibilidad'),
     path('mi-disponibilidad/<int:pk>/quitar/', views.quitar_mi_bloqueo, name='quitar_mi_bloqueo'),

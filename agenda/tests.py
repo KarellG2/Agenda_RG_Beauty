@@ -1282,6 +1282,7 @@ class ClienteReservaTests(TestCase):
 
     def test_formulario_cliente_muestra_servicios_y_no_muestra_etiquetas(self):
         response = self.client.get(reverse('agendar_cita'))
+        self.assertContains(response, 'El aviso por correo puede tardar unos 5 minutos en llegar.')
 
         self.assertContains(response, 'Manicure - Profesional')
         self.assertContains(response, 'Profesional')
@@ -1479,6 +1480,7 @@ class ReservaCrudTests(TestCase):
         editar = reverse('reserva_editar', args=[self.reserva.pk])
         fecha = {'horarios': '2027-01-15'}
         formulario = self.client.get(editar)
+        self.assertContains(formulario, 'El aviso por correo puede tardar unos 5 minutos en llegar.')
         self.assertNotContains(formulario, 'value="11:00"')
         horarios = dict(self.client.get(editar, fecha).json()['horarios'])
         self.assertIn('10:00', horarios)
@@ -1498,12 +1500,14 @@ class ReservaCrudTests(TestCase):
 
         self.assertEqual(confirmacion.status_code, 200)
         self.assertContains(confirmacion, '¿Estás seguro de que quieres cancelar tu cita?')
+        self.assertContains(confirmacion, 'El aviso por correo puede tardar unos 5 minutos en llegar.')
         self.assertNotContains(confirmacion, 'reembolso')
         self.reserva.refresh_from_db()
         self.assertEqual(self.reserva.estado, 'pendiente')
         cancelacion = self.client.post(url, follow=True)
         self.assertRedirects(cancelacion, reverse('ver_citas_cliente'))
         self.assertContains(cancelacion, 'Tu cita ha sido cancelada.')
+        self.assertContains(cancelacion, 'Los avisos de citas y pagos por correo pueden tardar unos 5 minutos en llegar.')
         self.assertNotContains(cancelacion, 'reembolso')
         self.reserva.refresh_from_db()
         self.assertEqual(self.reserva.estado, 'cancelado')
@@ -1839,6 +1843,7 @@ class ReservaCrudTests(TestCase):
         self.assertContains(self.client.get(reverse('reserva_detalle', args=[self.reserva.pk])), 'Pagar saldo')
         pantalla_pago = self.client.get(checkout_url)
         self.assertContains(pantalla_pago, 'Completar pago')
+        self.assertContains(pantalla_pago, 'Una vez aprobado el pago, el aviso por correo puede tardar unos 5 minutos en llegar.')
         self.assertNotContains(pantalla_pago, enlace_abono)
         self.assertNotContains(pantalla_pago, 'medio_simulado')
 
@@ -2497,7 +2502,7 @@ class AdminLoginRedirectTests(TestCase):
 
     def test_login_admin_redirige_directamente_a_la_agenda(self):
         response = self.client.post(reverse('login'), {
-            'nombre': 'administradora',
+            'nombre': 'ADMINISTRADORA',
             'password': 'test-password',
         })
 
@@ -2553,11 +2558,19 @@ class AdminLoginRedirectTests(TestCase):
         )
 
         response = self.client.post(reverse('login'), {
-            'nombre': 'Profesional',
+            'nombre': 'profesional',
             'password': 'test-password',
         })
 
         self.assertRedirects(response, reverse('agendar_cita_admin'))
+
+    @override_settings(AXES_FAILURE_LIMIT=2)
+    def test_login_equipo_comparte_el_bloqueo_entre_mayusculas_y_minusculas(self):
+        url = reverse('login')
+        self.client.post(url, {'nombre': 'ADMINISTRADORA', 'password': 'incorrecta'})
+        self.client.post(url, {'nombre': 'Administradora', 'password': 'incorrecta'})
+        self.client.post(url, {'nombre': 'administradora', 'password': 'test-password'})
+        self.assertNotIn('_auth_user_id', self.client.session)
 
     def test_profesional_ve_solo_navegacion_del_personal(self):
         rol = Rol.objects.create(
@@ -2827,6 +2840,59 @@ class AdminLoginRedirectTests(TestCase):
 
 
 @override_settings(TEXTBEE_API_KEY='textbee-pruebas')
+class ConsultaDjangoTests(TestCase):
+    def setUp(self):
+        self.clave = 'ClaveDueña!27'
+        self.duena = crear_usuario_con_grupo(GRUPO_DUENA, username='Romina', password=self.clave)
+        self.confirmar = reverse('confirmar_admin_django')
+        self.panel = reverse('consulta_django:index')
+        self.clientes = reverse('consulta_django:agenda_cliente_changelist')
+
+    def test_duena_confirma_su_clave_para_consultar_y_la_confirmacion_vence(self):
+        ficha = Cliente.objects.create(nombre_c='Cliente de consulta', telefono='+56912345678', correo='consulta@example.invalid')
+        self.client.force_login(self.duena)
+        self.assertContains(self.client.get(reverse('configuracion_admin')), 'Ver base de datos Django')
+        bloqueada = self.client.get(self.clientes, follow=True)
+        self.assertContains(bloqueada, 'Confirma tu acceso')
+        self.assertNotContains(bloqueada, ficha.nombre_c)
+        self.assertContains(self.client.post(self.confirmar, {'password': 'incorrecta'}), 'No se pudo confirmar')
+        self.assertEqual(self.client.get(self.clientes).status_code, 302)
+
+        sesion_anterior = self.client.session.session_key
+        self.assertRedirects(self.client.post(self.confirmar, {'password': self.clave}), self.panel)
+        self.assertNotEqual(self.client.session.session_key, sesion_anterior)
+        self.assertContains(self.client.get(self.clientes), ficha.nombre_c)
+        self.assertEqual(self.client.get(reverse('admin:login')).status_code, 403)
+
+        editar = reverse('consulta_django:agenda_cliente_change', args=[ficha.pk])
+        self.assertContains(self.client.get(editar), ficha.nombre_c)
+        self.assertEqual(self.client.post(editar, {'nombre_c': 'Edición directa'}).status_code, 403)
+        self.assertEqual(self.client.get(reverse('consulta_django:agenda_cliente_add')).status_code, 403)
+        self.assertEqual(Cliente.objects.get(pk=ficha.pk).nombre_c, ficha.nombre_c)
+        with patch('agenda.seguridad_acceso.timezone.now', return_value=timezone.now() + timedelta(minutes=16)):
+            self.assertEqual(self.client.get(self.clientes).status_code, 302)
+
+    def test_desarrollador_no_ve_el_boton_ni_puede_confirmar_acceso(self):
+        desarrollador = crear_usuario_con_grupo(GRUPO_DESARROLLADORES, username='dev-sin-base', password=self.clave)
+        self.client.force_login(desarrollador)
+        self.assertNotContains(self.client.get(reverse('configuracion_admin')), 'Ver base de datos Django')
+        self.assertEqual(self.client.post(self.confirmar, {'password': self.clave}).status_code, 403)
+        self.assertEqual(self.client.get(self.clientes, follow=True).status_code, 403)
+
+    def test_panel_tecnico_tambien_exige_confirmacion_con_csrf(self):
+        admin = get_user_model().objects.create_superuser(username='admin-tecnico', password=self.clave)
+        cliente = Client(enforce_csrf_checks=True)
+        cliente.force_login(admin)
+        destino = reverse('admin:index')
+        url = f'{self.confirmar}?panel=administracion'
+
+        self.assertRedirects(cliente.get(destino, follow=True), url)
+        self.assertEqual(cliente.post(url, {'password': self.clave}).status_code, 403)
+        csrf = cliente.cookies['csrftoken'].value
+        self.assertRedirects(cliente.post(url, {'password': self.clave, 'csrfmiddlewaretoken': csrf}), destino)
+        self.assertEqual(cliente.get(reverse('admin:auth_user_changelist')).status_code, 200)
+
+
 class ClienteAccountTests(TestCase):
     def setUp(self):
         self.enviar_sms = self.enterContext(patch('agenda.sms._enviar_textbee'))
@@ -3492,6 +3558,11 @@ class CorreosAgendaTests(TestCase):
         self.assertEqual(aviso.estado, CorreoAgenda.Estado.ENVIADO)
         self.assertEqual(mail.outbox[-1].to, [self.reserva.id_cliente.correo])
         self.assertIn('Manicure', mail.outbox[-1].body)
+        html, tipo_mime = mail.outbox[-1].alternatives[0]
+        self.assertEqual(tipo_mime, 'text/html')
+        self.assertIn('Detalles de la cita', html)
+        self.assertIn('Manicure', html)
+        self.assertIn('Ver mis citas', html)
 
         self.reserva.hora = (self.inicio + timedelta(minutes=20)).time()
         self.reserva.save(update_fields=['hora'])
@@ -3531,8 +3602,10 @@ class CorreosAgendaTests(TestCase):
             (200, b'{"access_token":"renovado","expires_in":3600}'), (200, b''), (200, b''),
         ]
         clave = uuid4()
-        self.assertTrue(correos._enviar('Prueba', 'Confirmación', 'cliente@example.invalid', clave))
-        self.assertTrue(correos._enviar('Prueba', 'Confirmación', 'cliente@example.invalid', uuid4()))
+        self.assertTrue(correos._enviar('Prueba', 'Confirmación', 'cliente@example.invalid', clave,
+                                       evento=CorreoAgenda.Evento.PRUEBA))
+        self.assertTrue(correos._enviar('Prueba', 'Confirmación', 'cliente@example.invalid', uuid4(),
+                                       evento=CorreoAgenda.Evento.PRUEBA))
         primera, expirada, renovacion, envio, reutilizada = [llamada.args for llamada in post_https.call_args_list]
         self.assertEqual(primera[:2], ('oauth2.googleapis.com', '/token'))
         self.assertEqual(renovacion, primera)
@@ -3545,7 +3618,31 @@ class CorreosAgendaTests(TestCase):
         self.assertEqual(mensaje['To'], 'cliente@example.invalid')
         self.assertEqual(mensaje['From'], 'RG Beauty <rg@example.invalid>')
         self.assertEqual(mensaje['Message-ID'], f'<{clave}@example.invalid>')
-        self.assertEqual(mensaje.get_content().strip(), 'Confirmación')
+        self.assertEqual(mensaje.get_content_type(), 'multipart/alternative')
+        self.assertEqual(mensaje.get_body(preferencelist=('plain',)).get_content().strip(), 'Confirmación')
+        html = mensaje.get_body(preferencelist=('html',)).get_content()
+        self.assertIn('Confirmación', html)
+        self.assertIn(f'cid:logo-{clave}@rg-beauty', html)
+        logo, = [parte for parte in mensaje.walk() if parte.get_content_type() == 'image/png']
+        self.assertEqual(logo['Content-ID'], f'<logo-{clave}@rg-beauty>')
+        self.assertEqual(logo.get_content_disposition(), 'inline')
+        self.assertTrue(logo.get_content().startswith(b'\x89PNG'))
+
+    def test_correo_de_abono_destaca_montos_y_escapa_datos_de_la_cita(self):
+        servicio = self.reserva.id_personal_servicio.id_servicio
+        servicio.nombre_s = 'Manicure <especial>'
+        servicio.save(update_fields=['nombre_s'])
+        correos.encolar_cita(self.reserva, CorreoAgenda.Evento.ABONO, monto=3200, inmediato=False)
+        aviso = CorreoAgenda.objects.get(evento=CorreoAgenda.Evento.ABONO)
+        servicio.nombre_s = 'Nombre actualizado'
+        servicio.save(update_fields=['nombre_s'])
+        self.assertTrue(correos.procesar_correo(aviso.pk))
+        html = mail.outbox[-1].alternatives[0][0]
+        self.assertIn('Monto pagado', html)
+        self.assertIn('$3.200,00 CLP', html)
+        self.assertIn('Saldo restante', html)
+        self.assertIn('Manicure &lt;especial&gt;', html)
+        self.assertNotIn('Nombre actualizado', html)
 
     @override_settings(PRODUCCION=True, GMAIL_CLIENT_ID='cliente-oauth', GMAIL_CLIENT_SECRET='clave-oauth',
                        GMAIL_REFRESH_TOKEN='token-de-renovacion', GMAIL_REMITENTE='rg@example.invalid')
@@ -3634,6 +3731,10 @@ class RecuperacionEquipoTests(TestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [self.asistente.email])
         enlace = next(linea for linea in mail.outbox[0].body.splitlines() if '/confirmar/' in linea)
+        html = mail.outbox[0].alternatives[0][0]
+        self.assertIn(f'href="{enlace}"', html)
+        self.assertIn('Cambiar contraseña', html)
+        self.assertNotIn('Ver mis citas', html)
         ruta = urlsplit(enlace).path
         confirmar = self.client.get(ruta)
         self.assertEqual(confirmar.status_code, 302)

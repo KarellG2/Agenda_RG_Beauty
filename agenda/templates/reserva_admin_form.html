@@ -15,6 +15,7 @@
         {% if reagendar %}
             <h1>Reagendar cita</h1>
             <p>Elige una nueva fecha y hora para tu cita.</p>
+            {% include "includes/aviso_correo_citas.html" %}
         {% else %}
             <h1>Editar reserva</h1>
             <p>Actualiza el servicio, la fecha o el horario.</p>

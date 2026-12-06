@@ -7,7 +7,8 @@ from email.message import EmailMessage
 from email.policy import default
 from hashlib import sha256
 from http.client import HTTPException, HTTPSConnection
-from urllib.parse import urlencode
+from pathlib import Path
+from urllib.parse import urlencode, urljoin
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -18,6 +19,8 @@ from django.core.mail import send_mail
 from django.core.validators import validate_email
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q
+from django.template.loader import render_to_string
+from django.templatetags.static import static
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.encoding import force_bytes
@@ -31,6 +34,9 @@ logger = logging.getLogger(__name__)
 Evento = CorreoAgenda.Evento
 Estado = CorreoAgenda.Estado
 ERRORES_CONEXION = (OSError, HTTPException, ValueError)
+LOGO_CORREO = Path(__file__).resolve().parent / 'static' / 'assets' / 'Icon.png'
+CAMPOS_CITA = ('Servicio', 'Profesional', 'Fecha', 'Hora')
+CAMPOS_PAGO = ('Monto pendiente', 'Monto pagado', 'Saldo restante')
 
 
 class ErrorCorreo(Exception):
@@ -100,15 +106,57 @@ def _token_gmail(*, renovar=False):
     return token
 
 
-def _enviar(asunto, mensaje, destinatario, correo_id):
+def _html_correo(asunto, mensaje, *, evento, logo, enlace_recuperacion):
+    parrafos = []
+    datos = {}
+    for linea in mensaje.splitlines():
+        etiqueta, separador, valor = linea.partition(': ')
+        if separador and etiqueta in CAMPOS_PAGO:
+            datos[etiqueta] = valor.removesuffix('.')
+        elif separador and etiqueta in CAMPOS_CITA:
+            datos[etiqueta] = valor
+        elif linea and linea != enlace_recuperacion:
+            parrafos.append(linea)
+
+    enlace = ''
+    boton = ''
+    if enlace_recuperacion:
+        enlace, boton = enlace_recuperacion, 'Cambiar contraseña'
+    elif evento not in (Evento.PRUEBA, Evento.RECUPERACION):
+        enlace = urljoin(settings.CORREOS_URL_PUBLICA, reverse('ver_citas_cliente'))
+        boton = 'Ver mis citas'
+
+    return render_to_string('correos/notificacion.html', {
+        'titulo': asunto.removesuffix(' | RG Beauty'),
+        'logo': logo,
+        'parrafos': parrafos,
+        'cita': [(campo, datos[campo]) for campo in CAMPOS_CITA if campo in datos],
+        'montos': [(campo, datos[campo]) for campo in CAMPOS_PAGO if campo in datos],
+        'enlace': enlace,
+        'boton': boton,
+    })
+
+
+def _enviar(asunto, mensaje, destinatario, correo_id, *, evento, enlace_recuperacion=''):
     if not settings.PRODUCCION:
-        return send_mail(asunto, mensaje, 'RG Beauty <avisos@rg-beauty.invalid>', [destinatario]) == 1
+        logo = urljoin(settings.CORREOS_URL_PUBLICA, static('assets/Icon.png'))
+        html = _html_correo(asunto, mensaje, evento=evento, logo=logo, enlace_recuperacion=enlace_recuperacion)
+        return send_mail(
+            asunto, mensaje, 'RG Beauty <avisos@rg-beauty.invalid>', [destinatario], html_message=html,
+        ) == 1
+
     correo = EmailMessage(policy=default.clone(linesep='\r\n'))
     correo['From'] = Address(display_name='RG Beauty', addr_spec=settings.GMAIL_REMITENTE)
     correo['To'] = Address(addr_spec=destinatario)
     correo['Subject'] = asunto
     correo['Message-ID'] = f'<{correo_id}@{settings.GMAIL_REMITENTE.rsplit("@", 1)[1]}>'
     correo.set_content(mensaje)
+    logo_id = f'logo-{correo_id}@rg-beauty'
+    html = _html_correo(asunto, mensaje, evento=evento, logo=f'cid:{logo_id}', enlace_recuperacion=enlace_recuperacion)
+    correo.add_alternative(html, subtype='html')
+    correo.get_payload()[-1].add_related(
+        LOGO_CORREO.read_bytes(), maintype='image', subtype='png', cid=f'<{logo_id}>', disposition='inline',
+    )
     cuerpo = json.dumps({'raw': base64.urlsafe_b64encode(correo.as_bytes()).decode('ascii')})
     for renovar in (False, True):
         token = _token_gmail(renovar=renovar)
@@ -131,9 +179,11 @@ def _clp(valor):
 
 def _datos_cita(reserva):
     hora = reserva.hora if isinstance(reserva.hora, str) else reserva.hora.strftime('%H:%M')
+    servicio = ' '.join(reserva.id_personal_servicio.id_servicio.nombre_s.splitlines())
+    profesional = ' '.join(reserva.id_personal.nombre.splitlines())
     return (
-        f'Servicio: {reserva.id_personal_servicio.id_servicio.nombre_s}\n'
-        f'Profesional: {reserva.id_personal.nombre}\n'
+        f'Servicio: {servicio}\n'
+        f'Profesional: {profesional}\n'
         f'Fecha: {reserva.fecha:%d/%m/%Y}\n'
         f'Hora: {hora}'
     )
@@ -153,15 +203,17 @@ def encolar_cita(reserva, evento, *, monto=None, clave=None, inmediato=True, con
     saldo = max(reserva.saldo_restante if reserva.id_abono_id else reserva.precio_cita, 0)
     cuerpo = {
         Evento.RESERVA: f'Tu reserva quedó registrada.\nMonto pendiente: {_clp(saldo)}.',
-        Evento.ABONO: f'Registramos tu abono de {_clp(monto or 0)}.\nSaldo restante: {_clp(saldo)}.',
-        Evento.TOTAL: f'Registramos el pago total de {_clp(monto or 0)}.',
-        Evento.SALDO: f'Registramos el pago del saldo de {_clp(monto or 0)}. Tu reserva quedó totalmente pagada.',
+        Evento.ABONO: f'Registramos tu abono.\nMonto pagado: {_clp(monto or 0)}\nSaldo restante: {_clp(saldo)}',
+        Evento.TOTAL: f'Registramos tu pago total.\nMonto pagado: {_clp(monto or 0)}\nSaldo restante: {_clp(saldo)}',
+        Evento.SALDO: f'Registramos el pago del saldo.\nMonto pagado: {_clp(monto or 0)}\nSaldo restante: {_clp(saldo)}',
         Evento.CANCELACION: 'Tu cita fue cancelada.',
         Evento.REAGENDAMIENTO: 'Tu cita fue reagendada. Estos son los datos actualizados.',
         Evento.RECORDATORIO: 'Te recordamos tu próxima cita en RG Beauty.',
     }[evento]
     if evento in (Evento.ABONO, Evento.TOTAL) and reserva.estado != 'cancelado':
         cuerpo += '\nTu cita está confirmada.'
+    if evento == Evento.SALDO and saldo == 0:
+        cuerpo += '\nTu reserva quedó totalmente pagada.'
     valores = {
         'cliente': reserva.id_cliente, 'reserva': reserva, 'evento': evento,
         'asunto': f'{Evento(evento).label} | RG Beauty',
@@ -229,7 +281,7 @@ def consumo_diario():
 
 def _contenido(correo, ahora):
     if correo.evento == Evento.PRUEBA:
-        return correo.destinatario, correo.asunto, correo.mensaje
+        return correo.destinatario, correo.asunto, correo.mensaje, ''
     if correo.evento == Evento.RECUPERACION:
         usuario = correo.usuario
         if usuario is None or not puede_recuperar_clave(usuario) or ahora - correo.creado >= timedelta(minutes=30):
@@ -239,17 +291,19 @@ def _contenido(correo, ahora):
             'token': default_token_generator.make_token(usuario),
         })
         # La clave se genera al enviar y nunca se guarda en la cola.
+        enlace = f'{settings.CORREOS_URL_PUBLICA}{ruta}'
         return (
             usuario.email, 'Recupera tu contraseña | RG Beauty',
             f'Solicitaste cambiar la contraseña de tu cuenta de RG Beauty.\n\n'
-            f'{settings.CORREOS_URL_PUBLICA}{ruta}\n\n'
+            f'{enlace}\n\n'
             'El enlace vence en una hora. Si no lo solicitaste, puedes ignorar este correo.',
+            enlace,
         )
     if correo.evento == Evento.RECORDATORIO:
         reserva = correo.reserva
         if not reserva or not reserva.gestionable_por_cliente or correo.clave != _clave_recordatorio(reserva):
             return None
-    return (correo.cliente.correo, correo.asunto, correo.mensaje) if correo.cliente else None
+    return (correo.cliente.correo, correo.asunto, correo.mensaje, '') if correo.cliente else None
 
 
 @transaction.atomic
@@ -298,9 +352,10 @@ def procesar_correo(pk):
     tomado = _tomar_correo(pk, ahora, ConfiguracionCorreos.actual())
     if tomado is None:
         return False
-    correo, (destinatario, asunto, mensaje) = tomado
+    correo, (destinatario, asunto, mensaje, enlace_recuperacion) = tomado
     try:
-        if not _enviar(asunto, mensaje, destinatario, correo.pk):
+        if not _enviar(asunto, mensaje, destinatario, correo.pk, evento=correo.evento,
+                       enlace_recuperacion=enlace_recuperacion):
             raise ErrorCorreo('El servicio de envío no aceptó el correo.', reintentable=True)
     except ErrorCorreo as error:
         fallo = error

@@ -36,6 +36,7 @@
                     {% if enlace_pago_inicial %}
                         <div class="pago-aviso">
                             <p>Confirmación de Mercado Pago pendiente.</p>
+                            {% include "includes/aviso_correo_citas.html" with pago=True %}
                             {% if pago_en_linea %}
                                 <a class="primary-btn" href="{{ enlace_pago_inicial }}">Continuar en Mercado Pago</a>
                             {% endif %}
@@ -75,6 +76,7 @@
                             {% endif %}
                             {% if pago_en_linea %}
                                 <p>{% if pagando_saldo %}El saldo se actualizará cuando Mercado Pago apruebe el pago.{% else %}La cita se confirma cuando Mercado Pago aprueba el pago.{% endif %}</p>
+                                {% include "includes/aviso_correo_citas.html" with pago=True %}
                             {% else %}
                                 <fieldset class="pago-opciones">
                                     <legend>Elige un medio de pago</legend>

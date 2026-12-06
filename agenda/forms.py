@@ -819,6 +819,14 @@ class AutenticacionForm(forms.Form):
     recordar_sesion = forms.BooleanField(label='Mantener mi sesión iniciada', required=False)
 
 
+class ConfirmarAdminDjangoForm(forms.Form):
+    password = forms.CharField(
+        label='Tu contraseña', strip=False,
+        widget=forms.PasswordInput(attrs={'autocomplete': 'current-password'}),
+        error_messages={'required': 'Ingresa tu contraseña.'},
+    )
+
+
 class AutenticacionClienteForm(forms.Form):
     telefono = forms.CharField(
         max_length=20,

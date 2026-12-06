@@ -1,0 +1,9 @@
+<p><small>
+    {% if pago %}
+        Una vez aprobado el pago, el aviso por correo puede tardar unos 5 minutos en llegar.
+    {% elif resumen %}
+        Los avisos de citas y pagos por correo pueden tardar unos 5 minutos en llegar.
+    {% else %}
+        El aviso por correo puede tardar unos 5 minutos en llegar.
+    {% endif %}
+</small></p>

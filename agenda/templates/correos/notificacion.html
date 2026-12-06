@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ titulo }} | RG Beauty</title>
+    <style>
+        @media screen and (max-width: 520px) {
+            .correo-margen { padding: 12px 8px !important; }
+            .correo-banner, .correo-contenido { padding: 22px 18px !important; }
+            .correo-titulo { font-size: 27px !important; }
+        }
+    </style>
+</head>
+<body style="margin:0;padding:0;background-color:#f3ecec;color:#422d36;font-family:Arial,sans-serif;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#f3ecec" style="width:100%;background-color:#f3ecec;">
+        <tr>
+            <td class="correo-margen" align="center" style="padding:32px 14px;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;max-width:580px;">
+                    <tr>
+                        <td class="correo-banner" bgcolor="#5d3749" style="padding:24px 32px;background-color:#5d3749;background-image:linear-gradient(125deg,#80536a,#5d3749 72%);border-top:4px solid #ca9198;border-radius:16px 16px 0 0;">
+                            <table role="presentation" cellspacing="0" cellpadding="0">
+                                <tr>
+                                    <td width="78" height="78" align="center" valign="middle" bgcolor="#fff8fa" style="width:78px;height:78px;background-color:#fff8fa;border-radius:50%;">
+                                        <img src="{{ logo }}" alt="" width="70" height="70" style="display:block;width:70px;height:70px;border:0;">
+                                    </td>
+                                    <td valign="middle" style="padding-left:18px;color:#ffffff;font-family:Georgia,serif;font-size:27px;line-height:1.2;">RG Beauty</td>
+                                </tr>
+                            </table>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class="correo-contenido" bgcolor="#fffafc" style="padding:29px 32px 32px;background-color:#fffafc;border:1px solid #e4d2d8;border-top:0;border-radius:0 0 16px 16px;">
+                            <h1 class="correo-titulo" style="margin:0 0 14px;color:#5d3749;font-family:Georgia,serif;font-size:33px;font-weight:normal;line-height:1.15;">{{ titulo }}</h1>
+                            {% for parrafo in parrafos %}
+                                <p style="margin:0 0 10px;color:#5f4a54;font-size:15px;line-height:1.55;overflow-wrap:anywhere;">{{ parrafo }}</p>
+                            {% endfor %}
+                            {% if cita %}
+                                <h2 style="margin:24px 0 9px;color:#5d3749;font-family:Georgia,serif;font-size:19px;font-weight:normal;">Detalles de la cita</h2>
+                                <table width="100%" cellspacing="0" cellpadding="0" bgcolor="#f6edf0" style="width:100%;background-color:#f6edf0;border:1px solid #eadce1;border-radius:10px;">
+                                    {% for etiqueta, valor in cita %}
+                                        <tr>
+                                            <th scope="row" align="left" valign="top" style="width:34%;padding:9px 12px;color:#70515e;font-size:13px;line-height:1.45;">{{ etiqueta }}</th>
+                                            <td valign="top" style="padding:9px 12px;color:#422d36;font-size:14px;line-height:1.45;overflow-wrap:anywhere;">{{ valor }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                </table>
+                            {% endif %}
+                            {% if montos %}
+                                <table width="100%" cellspacing="0" cellpadding="0" bgcolor="#f0e1e7" style="width:100%;margin-top:18px;background-color:#f0e1e7;border-radius:10px;">
+                                    {% for etiqueta, valor in montos %}
+                                        <tr>
+                                            <th scope="row" align="left" style="padding:12px 8px 12px 12px;color:#5d3749;font-size:13px;line-height:1.45;">{{ etiqueta }}</th>
+                                            <td align="right" style="padding:12px 12px 12px 0;color:#5d3749;font-size:16px;font-weight:bold;line-height:1.3;">{{ valor }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                </table>
+                            {% endif %}
+                            {% if enlace %}
+                                <table role="presentation" cellspacing="0" cellpadding="0" style="margin-top:24px;">
+                                    <tr>
+                                        <td bgcolor="#6d4657" style="background-color:#6d4657;border-radius:9px;">
+                                            <a href="{{ enlace }}" style="display:inline-block;padding:13px 19px;color:#ffffff;font-size:14px;font-weight:bold;line-height:1.35;text-decoration:none;">{{ boton }}</a>
+                                        </td>
+                                    </tr>
+                                </table>
+                            {% endif %}
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    </table>
+</body>
+</html>
