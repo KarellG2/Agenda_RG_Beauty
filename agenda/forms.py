@@ -1,5 +1,8 @@
 import re
 from datetime import date, datetime, timedelta
+from io import BytesIO
+
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from django import forms
 from django.contrib.auth import get_user_model
@@ -230,6 +233,12 @@ def reserva_se_superpone(servicio, fecha, hora, excluir_reserva=None, reservas_e
 
 
 class ServicioForm(forms.ModelForm):
+    foto = forms.FileField(
+        label='Foto del servicio', required=False,
+        help_text='JPG, PNG o WebP de hasta 5 MB. La foto se mostrará en el catálogo público.',
+        widget=forms.FileInput(attrs={'class': 'admin-field', 'accept': 'image/jpeg,image/png,image/webp'}),
+    )
+    quitar_foto = forms.BooleanField(label='Quitar foto actual', required=False)
     personal = forms.ModelChoiceField(
         queryset=Personal.objects.none(),
         label='Profesional a cargo',
@@ -314,6 +323,38 @@ class ServicioForm(forms.ModelForm):
             raise ValidationError('Ingresa una descripción del servicio.')
         return descripcion
 
+    def clean_foto(self):
+        archivo = self.cleaned_data['foto']
+        if not archivo:
+            return None
+        if archivo.size > 5 * 1024 * 1024:
+            raise ValidationError('La foto debe pesar como máximo 5 MB.')
+        try:
+            with Image.open(archivo) as original:
+                if original.format not in ('JPEG', 'PNG', 'WEBP'):
+                    raise ValidationError('Selecciona una imagen JPG, PNG o WebP.')
+                if original.width * original.height > 20_000_000:
+                    raise ValidationError('La foto debe tener como máximo 20 megapíxeles.')
+                ImageOps.exif_transpose(original, in_place=True)
+                original.thumbnail((1200, 1200))
+                transparente = original.convert('RGBA')
+                fondo = Image.new('RGB', original.size, 'white')
+                fondo.paste(transparente, mask=transparente.getchannel('A'))
+                salida = BytesIO()
+                fondo.save(salida, 'JPEG', quality=80, optimize=True)
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError, SyntaxError):
+            raise ValidationError('La imagen está dañada o tiene un formato incompatible.')
+        imagen = salida.getvalue()
+        if len(imagen) > FotoServicio._meta.get_field('imagen').max_length:
+            raise ValidationError('La foto es demasiado grande al procesarla. Prueba con una de menor resolución.')
+        return imagen
+
+    def clean(self):
+        datos = super().clean()
+        if datos.get('foto') and datos.get('quitar_foto'):
+            self.add_error('quitar_foto', 'Desmarca esta opción si vas a reemplazar la foto.')
+        return datos
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['categoria'].queryset = CategoriaServicio.objects.order_by(
@@ -342,6 +383,13 @@ class ServicioForm(forms.ModelForm):
                 'precio': self.cleaned_data['precio'],
             },
         )
+
+    def guardar_foto(self, servicio):
+        imagen = self.cleaned_data['foto']
+        if imagen is not None:
+            FotoServicio.objects.update_or_create(servicio=servicio, defaults={'imagen': imagen})
+        elif self.cleaned_data['quitar_foto']:
+            FotoServicio.objects.filter(servicio=servicio).delete()
 
 
 class RolForm(forms.ModelForm):

@@ -23,11 +23,13 @@ from django.db.models.functions import ExtractWeekDay
 from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.urls import reverse
+from django.templatetags.static import static
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
 from django.utils.http import url_has_allowed_host_and_scheme
 from .models import *
 from . import correos, mercado_pago, sms
+from .invitaciones import puede_confirmar_profesional, token_invitacion
 from .permisos import (
     GRUPOS_ACCESO, es_admin, es_duena, es_personal, es_profesional, grupo_acceso,
     puede_asignar_duena, puede_gestionar_citas,
@@ -37,10 +39,10 @@ from .seguridad_acceso import (
     confirmar_sesion_django, nombre_login_equipo, puede_administrar_django, puede_consultar_django,
 )
 from .utility import registrar_accion, registrar_accion_reserva, registrar_pago_reserva
-from django.views.decorators.cache import never_cache
+from django.views.decorators.cache import cache_control, never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_post_parameters
-from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.http import require_http_methods, require_POST, require_safe
 from django.core.paginator import Paginator
 from functools import wraps
 from django.contrib.auth.views import redirect_to_login
@@ -81,8 +83,22 @@ def home(request):
     servicios = Servicio.objects.select_related('categoria').annotate(
         precio_minimo=Min('personal_asignado__precio'),
         precio_maximo=Max('personal_asignado__precio'),
+        tiene_foto=Exists(FotoServicio.objects.filter(servicio_id=OuterRef('pk'))),
     ).order_by('nombre_s')
     return render(request, 'landing_publica.html', {'servicios': servicios})
+
+
+@require_safe
+def favicon(request):
+    return redirect(static('assets/Icon.png'))
+
+
+@require_safe
+@cache_control(public=True, no_cache=True)
+def servicio_foto(request, pk):
+    foto = get_object_or_404(FotoServicio, pk=pk)
+    return HttpResponse(bytes(foto.imagen), content_type='image/jpeg')
+
 
 @never_cache
 @user_passes_test(es_cliente, login_url='login_cliente')
@@ -1524,6 +1540,7 @@ def profesional_crear(request):
 
                 personal.usuario = usuario
                 personal.save()
+                invitacion_encolada = correos.encolar_invitacion(usuario) if not nivel and usuario.email else False
 
             registrar_accion(
                 request.user,
@@ -1533,6 +1550,10 @@ def profesional_crear(request):
                 request,
                 'El profesional se creó correctamente y ya puede asignarse a un servicio.',
             )
+            if invitacion_encolada:
+                messages.info(request, 'El correo de confirmación quedó en cola.')
+            elif not nivel and not usuario.email:
+                messages.info(request, 'Agrega el correo en la ficha del profesional para enviarle el enlace de confirmación.')
             return redirect('servicio_crear')
     else:
         form = PersonalForm(**opciones)
@@ -1560,6 +1581,12 @@ def profesionales_editar(request, pk):
         'initial': {'nivel_acceso': nivel_actual, 'correo_acceso': usuario.email if usuario else ''},
     }
     if request.method == 'POST':
+        if request.POST.get('accion') == 'reenviar_invitacion':
+            if usuario and correos.encolar_invitacion(usuario):
+                messages.success(request, 'Se programó un nuevo correo de confirmación.')
+            else:
+                messages.info(request, 'El enlace no está disponible o ya se solicitó. Espera un minuto antes de reintentar.')
+            return redirect('profesionales_editar', pk=pk)
         form = PersonalUpdateForm(request.POST, **opciones_formulario)
         if form.is_valid():
             with transaction.atomic():
@@ -1595,6 +1622,7 @@ def profesionales_editar(request, pk):
         'accion': 'Guardar cambios',
         'profesional': profesional,
         'nivel_actual': nivel_actual or 'Profesional',
+        'puede_reenviar_invitacion': puede_confirmar_profesional(usuario),
     })
 
 @never_cache
@@ -1661,11 +1689,12 @@ def rol_crear(request):
 @requiere_rol(es_admin)
 def servicio_crear(request):
     if request.method == 'POST':
-        form = ServicioForm(request.POST)
+        form = ServicioForm(request.POST, request.FILES)
         if form.is_valid():
             with transaction.atomic():
                 servicio = form.save()
                 form.save_asignacion(servicio)
+                form.guardar_foto(servicio)
             registrar_accion(
                 request.user,
                 f'Se creó el servicio "{servicio.nombre_s}".',
@@ -1683,13 +1712,15 @@ def servicio_crear(request):
 @never_cache
 @requiere_rol(es_admin)
 def servicio_editar(request, pk):
-    servicio = get_object_or_404(Servicio, pk=pk)
+    servicios = Servicio.objects.annotate(tiene_foto=Exists(FotoServicio.objects.filter(servicio_id=OuterRef('pk'))))
+    servicio = get_object_or_404(servicios, pk=pk)
     if request.method == 'POST':
-        form = ServicioForm(request.POST, instance=servicio)
+        form = ServicioForm(request.POST, request.FILES, instance=servicio)
         if form.is_valid():
             with transaction.atomic():
                 servicio = form.save()
                 form.save_asignacion(servicio)
+                form.guardar_foto(servicio)
             registrar_accion(
                 request.user,
                 f'Se actualizó el servicio "{servicio.nombre_s}".',
@@ -1925,6 +1956,31 @@ def login_view(request):
     else:
         form = AutenticacionForm()
     return render(request, 'login_admin.html', {'form': form, 'next': destino, 'tipo_acceso': 'equipo'})
+
+
+@never_cache
+@require_http_methods(['GET', 'HEAD', 'POST'])
+@sensitive_post_parameters('invitacion')
+def confirmar_cuenta_profesional(request):
+    if request.user.is_authenticated:
+        return render(request, 'confirmar_cuenta_profesional.html', {'sesion_abierta': True})
+    if request.method != 'POST':
+        return render(request, 'confirmar_cuenta_profesional.html', {
+            'acceso_directo': request.headers.get('Sec-Fetch-User') == '?1',
+        })
+
+    identificador, _, token = request.POST.get('invitacion', '').partition(':')
+    if identificador.isascii() and identificador.isdecimal() and len(identificador) <= 18 and len(token) <= 80:
+        with transaction.atomic():
+            usuario = get_user_model().objects.select_for_update().filter(pk=identificador).first()
+            if puede_confirmar_profesional(usuario) and token_invitacion.check_token(usuario, token):
+                ConfirmacionProfesional.objects.create(usuario=usuario)
+                login(request, usuario, backend='django.contrib.auth.backends.ModelBackend')
+                request.session.set_expiry(0)
+                messages.success(request, 'Cuenta profesional confirmada. Ya puedes usar tu agenda.')
+                return redirect('agendar_cita_admin')
+    return render(request, 'confirmar_cuenta_profesional.html', {'invitacion_invalida': True}, status=400)
+
 
 _SESION_SMS = 'codigo_cliente_sms'
 

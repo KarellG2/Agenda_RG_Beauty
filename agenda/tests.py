@@ -8,18 +8,21 @@ from datetime import date, datetime, time, timedelta
 from email import policy
 from email.parser import BytesParser
 from gzip import open as abrir_respaldo
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event
 from unittest.mock import patch
 from uuid import uuid4
 
+from PIL import Image
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.core import mail
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import IntegrityError, connection, connections, transaction
@@ -37,8 +40,10 @@ from .models import (
     ConfiguracionCorreos,
     CorreoAgenda,
     ConfiguracionAbono,
+    ConfirmacionProfesional,
     DiaAgenda,
     Etiqueta,
+    FotoServicio,
     PagoAbono,
     PagoSaldoMercadoPago,
     Personal,
@@ -434,6 +439,72 @@ class ServicioAdminTests(TestCase):
         self.assertContains(respuesta, mensaje)
         asignacion.refresh_from_db()
         self.assertEqual(asignacion.duracion_aproximada, 480)
+
+    def test_fotos_de_servicios_se_publican_en_catalogo(self):
+        datos = {
+            'nombre_s': 'Manicure', 'descripcion': 'Cuidado de uñas',
+            'personal': self.personal.pk, 'duracion_aproximada': 45, 'precio': '18000',
+        }
+        for nombre, color in [('Manicure', 'pink'), ('Masaje', 'tan')]:
+            self.assertRedirects(
+                self.client.post(reverse('servicio_crear'), {
+                    **datos, 'nombre_s': nombre, 'foto': self._foto_servicio(color),
+                }),
+                reverse('servicios_admin'),
+            )
+
+        servicio = Servicio.objects.get(nombre_s='Manicure')
+        url_foto = reverse('servicio_foto', args=[servicio.pk])
+        url_catalogo = reverse('home')
+        visitante = Client()
+        self.assertContains(visitante.get(url_catalogo), url_foto)
+        portada = self.client.get(reverse('vista_administracion'))
+        self.assertNotContains(portada, 'Fotos de servicios')
+        self.assertNotContains(portada, url_foto)
+        imagen = visitante.get(url_foto)
+        self.assertEqual(imagen.headers['Content-Type'], 'image/jpeg')
+        with Image.open(BytesIO(imagen.content)) as jpeg:
+            self.assertEqual(jpeg.size, (1200, 600))
+        self.assertEqual(len(jpeg.getexif()), 0)
+
+        editar = reverse('servicio_editar', args=[servicio.pk])
+        self.client.post(editar, datos)
+        self.assertEqual(visitante.get(url_foto).content, imagen.content)
+        self.assertRedirects(
+            self.client.post(editar, {**datos, 'foto': self._foto_servicio('gray')}), reverse('servicios_admin'),
+        )
+        self.assertNotEqual(visitante.get(url_foto).content, imagen.content)
+        self.assertRedirects(
+            self.client.post(editar, {**datos, 'quitar_foto': 'on'}), reverse('servicios_admin'),
+        )
+        self.assertEqual(visitante.get(url_foto).status_code, 404)
+        self.assertNotContains(visitante.get(url_catalogo), url_foto)
+
+    def test_foto_exige_permisos_y_valida_el_formato_real(self):
+        datos = {
+            'nombre_s': 'Manicure', 'descripcion': 'Cuidado de uñas',
+            'personal': self.personal.pk, 'duracion_aproximada': 45, 'precio': '18000',
+        }
+        crear = reverse('servicio_crear')
+        respuesta = self.client.post(crear, {
+            **datos, 'foto': SimpleUploadedFile('foto.png', b'<svg/>', content_type='image/png'),
+        })
+        self.assertContains(respuesta, 'La imagen está dañada')
+        self.assertFalse(Servicio.objects.filter(nombre_s='Manicure').exists())
+
+        asistente = crear_usuario_con_grupo(GRUPO_ASISTENTES, username='asistente-fotos', password='test-password')
+        self.client.force_login(asistente)
+        self.assertEqual(self.client.post(crear, {**datos, 'foto': self._foto_servicio('pink')}).status_code, 403)
+        self.assertFalse(FotoServicio.objects.exists())
+
+    @staticmethod
+    def _foto_servicio(color):
+        contenido = BytesIO()
+        with Image.new('RGB', (1600, 800), color) as foto:
+            exif = foto.getexif()
+            exif[0x010E] = 'Metadatos de prueba'
+            foto.save(contenido, 'PNG', exif=exif)
+        return SimpleUploadedFile('servicio.png', contenido.getvalue(), content_type='image/png')
 
     def test_formulario_creacion_muestra_campos_y_es_espanol(self):
         response = self.client.get(reverse('servicio_crear'))
@@ -3706,6 +3777,57 @@ class CorreosAgendaTests(TestCase):
 
 
 @override_settings(PRODUCCION=False)
+@override_settings(PRODUCCION=False, CORREOS_URL_PUBLICA='http://testserver')
+class ConfirmacionProfesionalTests(TestCase):
+    def test_crear_profesional_envia_enlace_de_un_solo_uso_y_lo_lleva_a_su_agenda(self):
+        self.client.force_login(crear_usuario_con_grupo(GRUPO_DESARROLLADORES, username='admin-invitacion'))
+        rol = Rol.objects.create(nombre_rol='Estilista', descripcion='')
+        with self.captureOnCommitCallbacks(execute=True):
+            respuesta = self.client.post(reverse('profesional_crear'), {
+                'nombre': 'Profesional nuevo', 'credenciales': 'Certificación', 'años_experiencia': 3,
+                'id_rol': rol.pk, 'password': 'ClaveInicial!27', 'correo_acceso': 'profesional@example.invalid',
+            })
+        self.assertRedirects(respuesta, reverse('servicio_crear'), fetch_redirect_response=False)
+        self.assertEqual(len(mail.outbox), 1)
+        aviso = CorreoAgenda.objects.get(evento=CorreoAgenda.Evento.INVITACION)
+        self.assertEqual(aviso.estado, CorreoAgenda.Estado.ENVIADO)
+        self.assertEqual(mail.outbox[0].to, ['profesional@example.invalid'])
+        self.assertEqual(aviso.mensaje, '')
+        enlace = next(linea for linea in mail.outbox[0].body.splitlines() if linea.startswith('http'))
+        ruta, invitacion = urlsplit(enlace).path, urlsplit(enlace).fragment
+        self.assertEqual(ruta, reverse('confirmar_cuenta_profesional'))
+        self.assertIn('Confirmar cuenta y entrar', mail.outbox[0].alternatives[0][0])
+
+        navegador = Client(enforce_csrf_checks=True)
+        self.assertNotContains(navegador.get(ruta), 'data-acceso-directo')
+        self.assertContains(navegador.get(ruta, HTTP_SEC_FETCH_USER='?1'), 'data-acceso-directo')
+        self.assertFalse(ConfirmacionProfesional.objects.exists())
+        self.assertEqual(navegador.post(ruta, {'invitacion': invitacion}).status_code, 403)
+        token_csrf = navegador.cookies['csrftoken'].value
+        respuesta = navegador.post(ruta, {'invitacion': invitacion, 'csrfmiddlewaretoken': token_csrf})
+        self.assertRedirects(respuesta, reverse('agendar_cita_admin'), fetch_redirect_response=False)
+        self.assertEqual(navegador.session['_auth_user_id'], str(aviso.usuario_id))
+        self.assertTrue(ConfirmacionProfesional.objects.filter(usuario_id=aviso.usuario_id).exists())
+        self.assertEqual(Client().post(ruta, {'invitacion': invitacion}).status_code, 400)
+
+    def test_invitacion_vencida_o_para_un_rol_elevado_no_autentica(self):
+        from .invitaciones import token_invitacion
+
+        usuario = get_user_model().objects.create_user(username='vence-invitacion', email='profesional@example.invalid')
+        Personal.objects.create(nombre='Profesional', credenciales='Prueba', años_experiencia=1, usuario=usuario,
+                                id_rol=Rol.objects.create(nombre_rol='Estilista', descripcion=''))
+        with patch.object(token_invitacion, '_now', return_value=datetime.now() - timedelta(hours=2)):
+            vencido = token_invitacion.make_token(usuario)
+        ruta = reverse('confirmar_cuenta_profesional')
+        self.assertEqual(self.client.post(ruta, {'invitacion': f'{usuario.pk}:{vencido}'}).status_code, 400)
+
+        vigente = token_invitacion.make_token(usuario)
+        usuario.groups.add(Group.objects.get(name=GRUPO_DESARROLLADORES))
+        self.assertEqual(self.client.post(ruta, {'invitacion': f'{usuario.pk}:{vigente}'}).status_code, 400)
+        self.assertNotIn('_auth_user_id', self.client.session)
+        self.assertFalse(ConfirmacionProfesional.objects.exists())
+
+
 class RecuperacionEquipoTests(TestCase):
     def setUp(self):
         self.asistente = crear_usuario_con_grupo(

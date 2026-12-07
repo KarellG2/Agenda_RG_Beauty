@@ -22,7 +22,7 @@
 {% endblock %}
 
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'landing-publica.css' %}?v=4">
+<link rel="stylesheet" href="{% static 'landing-publica.css' %}?v=5">
 {% endblock %}
 
 {% block content %}
@@ -63,6 +63,9 @@
         <div class="landing-service-grid">
             {% for servicio in servicios %}
                 <article class="landing-service-card">
+                    {% if servicio.tiene_foto %}
+                        <img class="landing-service-photo" src="{% url 'servicio_foto' servicio.pk %}" alt="" loading="lazy" decoding="async">
+                    {% endif %}
                     <div class="landing-service-top">
                         <span class="landing-service-mark" aria-hidden="true">
                             <span></span>

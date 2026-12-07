@@ -1,0 +1,26 @@
+{% extends "forms/login_base.html" %}
+{% load static %}
+
+{% block title %}Confirma tu cuenta | RG Beauty{% endblock %}
+{% block login_titulo %}Confirma tu cuenta profesional{% endblock %}
+{% block bootstrap_script %}{% endblock %}
+
+{% block login_form %}
+    {% if sesion_abierta %}
+        <p class="auth-ayuda">Ya hay una sesión abierta. Para usar el enlace, ábrelo en una ventana privada.</p>
+    {% elif invitacion_invalida %}
+        <p class="auth-ayuda" role="alert">El enlace venció, ya se usó o dejó de ser válido. Pídele a la administración que envíe otro.</p>
+    {% else %}
+        <p class="auth-ayuda" data-invitacion-ayuda>Abre el enlace del correo para confirmar tu cuenta.</p>
+        <div data-invitacion-acciones hidden>
+            <form method="post" class="auth-form" data-invitacion-form{% if acceso_directo %} data-acceso-directo{% endif %}>
+                {% csrf_token %}
+                <input type="hidden" name="invitacion">
+                <button type="submit" class="primary-btn auth-submit">Confirmar y entrar</button>
+            </form>
+        </div>
+        <script src="{% static 'confirmar-cuenta-profesional.js' %}" defer></script>
+    {% endif %}
+{% endblock %}
+
+{% block login_alternativa %}<a href="{% url 'login' %}">Ir al acceso del equipo</a>{% endblock %}

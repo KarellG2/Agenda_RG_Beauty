@@ -220,6 +220,14 @@
     gap: 16px;
 }
 
+.landing-service-photo {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    object-fit: cover;
+    border-radius: 12px;
+}
+
 .landing-service-card {
     display: flex;
     min-height: 260px;

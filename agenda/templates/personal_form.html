@@ -88,6 +88,12 @@
                         {{ form.correo_acceso.label_tag }}
                         {{ form.correo_acceso }}
                         {{ form.correo_acceso.errors }}
+                        {% if not profesional %}
+                            <small>A esta dirección se enviará el enlace para confirmar una cuenta con rol Profesional.</small>
+                        {% endif %}
+                        {% if puede_reenviar_invitacion %}
+                            <button type="submit" class="btn-outline" name="accion" value="reenviar_invitacion">Reenviar enlace de confirmación</button>
+                        {% endif %}
                     </div>
                 {% endif %}
             </section>

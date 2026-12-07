@@ -26,6 +26,7 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('base-de-datos-django/', consulta_django.urls),
     path('', views.home, name='home'),
+    path('favicon.ico', views.favicon, name='favicon'),
     path('landing_cliente/', views.landing_cliente, name='landing_cliente'),
     path('agendar_cita/', views.agendar_cita, name='agendar_cita'),
     path('ver_citas_cliente/', views.ver_citas_cliente, name='ver_citas_cliente'),
@@ -60,6 +61,7 @@ urlpatterns = [
     path('profesionales_admin/<int:pk>/eliminar/', views.profesional_eliminar, name='profesionales_eliminar'),
 
    # SERVICIOS
+    path('servicios/<int:pk>/foto/', views.servicio_foto, name='servicio_foto'),
     path('servicios_admin/', views.servicios_admin, name='servicios_admin'),
     path('servicios_admin/crear/', views.servicio_crear, name='servicio_crear'),
     path('servicios_admin/<int:pk>/editar/', views.servicio_editar, name='servicio_editar'),
@@ -79,6 +81,7 @@ urlpatterns = [
     path('acceso_denegado/', views.acceso_denegado, name='acceso_denegado'),
     path('acceso/', views.acceso, name='acceso'),
     path('login/', views.login_view, name='login'),
+    path('confirmar-cuenta-profesional/', views.confirmar_cuenta_profesional, name='confirmar_cuenta_profesional'),
     path('recuperar-clave/', SolicitarRecuperacion.as_view(), name='recuperar_clave'),
     path('recuperar-clave/enviada/', TemplateView.as_view(
         template_name='recuperar_clave_estado.html', extra_context={

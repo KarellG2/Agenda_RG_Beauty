@@ -139,3 +139,17 @@
         grid-template-columns: 1fr;
     }
 }
+.service-photo-preview {
+    display: block;
+    width: min(100%, 260px);
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+    border-radius: 12px;
+    margin: 10px 0;
+}
+
+.service-photo-remove {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}

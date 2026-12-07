@@ -4,7 +4,7 @@
 {% block title %}{{ titulo }} | RG Beauty{% endblock %}
 
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'servicios.css' %}?v=3">
+<link rel="stylesheet" href="{% static 'servicios.css' %}?v=4">
 <link rel="stylesheet" href="{% static 'profesional-form.css' %}?v=2">
 {% endblock %}
 
@@ -23,7 +23,7 @@
             </p>
         </header>
 
-        <form method="post" class="service-form professional-form service-editor" novalidate>
+        <form method="post" enctype="multipart/form-data" class="service-form professional-form service-editor" novalidate>
             {% csrf_token %}
             {% if form.non_field_errors %}
                 <div class="professional-errors" role="alert">{{ form.non_field_errors }}</div>
@@ -34,6 +34,16 @@
                     {% include "includes/campo_servicio.html" with campo=form.nombre_s %}
                     {% include "includes/campo_servicio.html" with campo=form.descripcion %}
                     {% include "includes/campo_servicio.html" with campo=form.categoria %}
+                    <div class="service-photo-field">
+                        {% include "includes/campo_servicio.html" with campo=form.foto %}
+                        {% if servicio.tiene_foto %}
+                            <img src="{% url 'servicio_foto' servicio.pk %}" alt="Foto actual del servicio" class="service-photo-preview">
+                        {% endif %}
+                        {% if servicio.tiene_foto or form.quitar_foto.errors %}
+                            <label class="service-photo-remove">{{ form.quitar_foto }} Quitar foto actual</label>
+                            {{ form.quitar_foto.errors }}
+                        {% endif %}
+                    </div>
                 </div>
             </section>
             <section class="admin-card professional-card service-editor-assignment" aria-labelledby="service-assignment-title">

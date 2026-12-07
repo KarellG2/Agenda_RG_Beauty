@@ -174,7 +174,7 @@ CREATE TABLE `auth_permission` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `auth_permission_content_type_id_codename_01ab375a_uniq` (`content_type_id`,`codename`),
   CONSTRAINT `auth_permission_content_type_id_2f476e4b_fk_django_co` FOREIGN KEY (`content_type_id`) REFERENCES `django_content_type` (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=133 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=141 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `auth_user` (
   `id` int NOT NULL AUTO_INCREMENT,
@@ -293,6 +293,13 @@ CREATE TABLE `cliente` (
   CONSTRAINT `cliente_usuario_id_ff892797_fk_auth_user_id` FOREIGN KEY (`usuario_id`) REFERENCES `auth_user` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE `confirmacion_profesional` (
+  `usuario_id` int NOT NULL,
+  `fecha` datetime(6) NOT NULL,
+  PRIMARY KEY (`usuario_id`),
+  CONSTRAINT `confirmacion_profesional_usuario_id_d8c0a656_fk_auth_user_id` FOREIGN KEY (`usuario_id`) REFERENCES `auth_user` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE `django_admin_log` (
   `id` int NOT NULL AUTO_INCREMENT,
   `action_time` datetime(6) NOT NULL,
@@ -316,7 +323,7 @@ CREATE TABLE `django_content_type` (
   `model` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `django_content_type_app_label_model_76bd3d3b_uniq` (`app_label`,`model`)
-) ENGINE=InnoDB AUTO_INCREMENT=34 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=36 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `django_migrations` (
   `id` int NOT NULL AUTO_INCREMENT,
@@ -324,7 +331,7 @@ CREATE TABLE `django_migrations` (
   `name` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
   `applied` datetime(6) NOT NULL,
   PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=54 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=57 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `django_session` (
   `session_key` varchar(40) COLLATE utf8mb4_unicode_ci NOT NULL,
@@ -475,6 +482,13 @@ CREATE TABLE `servicio` (
   CONSTRAINT `servicio_id_categoria_807a0d85_fk_categoria` FOREIGN KEY (`id_categoria`) REFERENCES `categoria_servicio` (`id_categoria`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE `foto_servicio` (
+  `servicio_id` int NOT NULL,
+  `imagen` longblob NOT NULL,
+  PRIMARY KEY (`servicio_id`),
+  CONSTRAINT `foto_servicio_servicio_id_c22f42b0_fk_servicio_id_servicio` FOREIGN KEY (`servicio_id`) REFERENCES `servicio` (`id_servicio`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE `servicio_personal` (
   `id_personal_servicio` int NOT NULL AUTO_INCREMENT,
   `duracion_aproximada` int unsigned NOT NULL,
@@ -528,7 +542,9 @@ INSERT INTO `django_content_type` (`id`, `app_label`, `model`) VALUES
     (30, 'axes', 'accessattempt'),
     (31, 'axes', 'accesslog'),
     (32, 'axes', 'accessfailurelog'),
-    (33, 'axes', 'accessattemptexpiration');
+    (33, 'axes', 'accessattemptexpiration'),
+    (34, 'agenda', 'fotoservicio'),
+    (35, 'agenda', 'confirmacionprofesional');
 
 INSERT INTO `auth_permission` (`id`, `name`, `content_type_id`, `codename`) VALUES
     (1, 'Can add log entry', 1, 'add_logentry'),
@@ -662,7 +678,15 @@ INSERT INTO `auth_permission` (`id`, `name`, `content_type_id`, `codename`) VALU
     (129, 'Can add access attempt expiration', 33, 'add_accessattemptexpiration'),
     (130, 'Can change access attempt expiration', 33, 'change_accessattemptexpiration'),
     (131, 'Can delete access attempt expiration', 33, 'delete_accessattemptexpiration'),
-    (132, 'Can view access attempt expiration', 33, 'view_accessattemptexpiration');
+    (132, 'Can view access attempt expiration', 33, 'view_accessattemptexpiration'),
+    (133, 'Can add foto servicio', 34, 'add_fotoservicio'),
+    (134, 'Can change foto servicio', 34, 'change_fotoservicio'),
+    (135, 'Can delete foto servicio', 34, 'delete_fotoservicio'),
+    (136, 'Can view foto servicio', 34, 'view_fotoservicio'),
+    (137, 'Can add confirmacion profesional', 35, 'add_confirmacionprofesional'),
+    (138, 'Can change confirmacion profesional', 35, 'change_confirmacionprofesional'),
+    (139, 'Can delete confirmacion profesional', 35, 'delete_confirmacionprofesional'),
+    (140, 'Can view confirmacion profesional', 35, 'view_confirmacionprofesional');
 
 INSERT INTO `django_migrations` (`id`, `app`, `name`, `applied`) VALUES
     (1, 'contenttypes', '0001_initial', '2026-12-06 21:56:26.145034'),
@@ -717,6 +741,9 @@ INSERT INTO `django_migrations` (`id`, `app`, `name`, `applied`) VALUES
     (50, 'axes', '0008_accessfailurelog', '2026-12-06 21:56:30.090880'),
     (51, 'axes', '0009_add_session_hash', '2026-12-06 21:56:30.122548'),
     (52, 'axes', '0010_accessattemptexpiration', '2026-12-06 21:56:30.166418'),
-    (53, 'sessions', '0001_initial', '2026-12-06 21:56:30.190189');
+    (53, 'sessions', '0001_initial', '2026-12-06 21:56:30.190189'),
+    (54, 'agenda', '0026_foto_servicio', UTC_TIMESTAMP(6)),
+    (55, 'agenda', '0027_fotos_catalogo', UTC_TIMESTAMP(6)),
+    (56, 'agenda', '0028_confirmacion_profesional', UTC_TIMESTAMP(6));
 
 SET SESSION FOREIGN_KEY_CHECKS = @RG_BEAUTY_FK_ANTERIOR;

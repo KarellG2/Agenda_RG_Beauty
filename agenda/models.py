@@ -191,6 +191,16 @@ class Personal(models.Model):
         return self.nombre
 
 
+class ConfirmacionProfesional(models.Model):
+    usuario = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True, related_name='confirmacion_profesional',
+    )
+    fecha = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'confirmacion_profesional'
+
+
 # TABLA CATEGORIA_SERVICIO
 
 class CategoriaServicio(models.Model):
@@ -225,6 +235,14 @@ class Servicio(models.Model):
 
     def __str__(self):
         return self.nombre_s
+
+
+class FotoServicio(models.Model):
+    servicio = models.OneToOneField(Servicio, on_delete=models.CASCADE, related_name='foto', primary_key=True)
+    imagen = models.BinaryField(max_length=512 * 1024)
+
+    class Meta:
+        db_table = 'foto_servicio'
 
 
 # TABLA ETIQUETA
@@ -468,6 +486,7 @@ class CorreoAgenda(models.Model):
         REAGENDAMIENTO = 'reagendamiento', 'Reagendamiento'
         RECORDATORIO = 'recordatorio', 'Recordatorio'
         RECUPERACION = 'recuperacion', 'Recuperación de contraseña'
+        INVITACION = 'invitacion', 'Confirmación de cuenta profesional'
         PRUEBA = 'prueba', 'Correo de prueba'
 
     class Estado(models.TextChoices):
@@ -501,7 +520,7 @@ class CorreoAgenda(models.Model):
 
 EVENTOS_CORREO_CITA = tuple(
     (valor, etiqueta) for valor, etiqueta in CorreoAgenda.Evento.choices
-    if valor not in (CorreoAgenda.Evento.RECUPERACION, CorreoAgenda.Evento.PRUEBA)
+    if valor not in (CorreoAgenda.Evento.RECUPERACION, CorreoAgenda.Evento.INVITACION, CorreoAgenda.Evento.PRUEBA)
 )
 
 

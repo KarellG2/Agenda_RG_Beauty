@@ -26,6 +26,7 @@ from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
+from .invitaciones import puede_confirmar_profesional, token_invitacion
 from .models import ConfiguracionCorreos, CorreoAgenda, Reserva
 from .permisos import GRUPO_ASISTENTES, es_profesional, grupo_acceso
 
@@ -33,6 +34,7 @@ from .permisos import GRUPO_ASISTENTES, es_profesional, grupo_acceso
 logger = logging.getLogger(__name__)
 Evento = CorreoAgenda.Evento
 Estado = CorreoAgenda.Estado
+EVENTOS_DE_CUENTA = (Evento.PRUEBA, Evento.RECUPERACION, Evento.INVITACION)
 ERRORES_CONEXION = (OSError, HTTPException, ValueError)
 LOGO_CORREO = Path(__file__).resolve().parent / 'static' / 'assets' / 'Icon.png'
 CAMPOS_CITA = ('Servicio', 'Profesional', 'Fecha', 'Hora')
@@ -106,7 +108,7 @@ def _token_gmail(*, renovar=False):
     return token
 
 
-def _html_correo(asunto, mensaje, *, evento, logo, enlace_recuperacion):
+def _html_correo(asunto, mensaje, *, evento, logo, enlace_privado):
     parrafos = []
     datos = {}
     for linea in mensaje.splitlines():
@@ -115,14 +117,15 @@ def _html_correo(asunto, mensaje, *, evento, logo, enlace_recuperacion):
             datos[etiqueta] = valor.removesuffix('.')
         elif separador and etiqueta in CAMPOS_CITA:
             datos[etiqueta] = valor
-        elif linea and linea != enlace_recuperacion:
+        elif linea and linea != enlace_privado:
             parrafos.append(linea)
 
     enlace = ''
     boton = ''
-    if enlace_recuperacion:
-        enlace, boton = enlace_recuperacion, 'Cambiar contraseña'
-    elif evento not in (Evento.PRUEBA, Evento.RECUPERACION):
+    if enlace_privado:
+        enlace = enlace_privado
+        boton = 'Confirmar cuenta y entrar' if evento == Evento.INVITACION else 'Cambiar contraseña'
+    elif evento not in EVENTOS_DE_CUENTA:
         enlace = urljoin(settings.CORREOS_URL_PUBLICA, reverse('ver_citas_cliente'))
         boton = 'Ver mis citas'
 
@@ -137,10 +140,10 @@ def _html_correo(asunto, mensaje, *, evento, logo, enlace_recuperacion):
     })
 
 
-def _enviar(asunto, mensaje, destinatario, correo_id, *, evento, enlace_recuperacion=''):
+def _enviar(asunto, mensaje, destinatario, correo_id, *, evento, enlace_privado=''):
     if not settings.PRODUCCION:
         logo = urljoin(settings.CORREOS_URL_PUBLICA, static('assets/Icon.png'))
-        html = _html_correo(asunto, mensaje, evento=evento, logo=logo, enlace_recuperacion=enlace_recuperacion)
+        html = _html_correo(asunto, mensaje, evento=evento, logo=logo, enlace_privado=enlace_privado)
         return send_mail(
             asunto, mensaje, 'RG Beauty <avisos@rg-beauty.invalid>', [destinatario], html_message=html,
         ) == 1
@@ -152,7 +155,7 @@ def _enviar(asunto, mensaje, destinatario, correo_id, *, evento, enlace_recupera
     correo['Message-ID'] = f'<{correo_id}@{settings.GMAIL_REMITENTE.rsplit("@", 1)[1]}>'
     correo.set_content(mensaje)
     logo_id = f'logo-{correo_id}@rg-beauty'
-    html = _html_correo(asunto, mensaje, evento=evento, logo=f'cid:{logo_id}', enlace_recuperacion=enlace_recuperacion)
+    html = _html_correo(asunto, mensaje, evento=evento, logo=f'cid:{logo_id}', enlace_privado=enlace_privado)
     correo.add_alternative(html, subtype='html')
     correo.get_payload()[-1].add_related(
         LOGO_CORREO.read_bytes(), maintype='image', subtype='png', cid=f'<{logo_id}>', disposition='inline',
@@ -257,6 +260,19 @@ def encolar_recuperacion(usuario):
         transaction.on_commit(lambda: procesar_correo(correo.pk), robust=True)
 
 
+@transaction.atomic
+def encolar_invitacion(usuario):
+    usuario = get_user_model().objects.select_for_update().filter(pk=usuario.pk).first()
+    if not puede_confirmar_profesional(usuario):
+        return False
+    if CorreoAgenda.objects.filter(usuario=usuario, evento=Evento.INVITACION, destinatario=usuario.email,
+                                  creado__gte=timezone.now() - timedelta(minutes=1)).exists():
+        return False
+    correo = CorreoAgenda.objects.create(usuario=usuario, destinatario=usuario.email, evento=Evento.INVITACION)
+    transaction.on_commit(lambda: procesar_correo(correo.pk), robust=True)
+    return True
+
+
 def probar_correo(destinatario):
     correo = CorreoAgenda.objects.create(
         evento=Evento.PRUEBA, destinatario=destinatario, asunto='Correo de prueba | RG Beauty',
@@ -282,6 +298,19 @@ def consumo_diario():
 def _contenido(correo, ahora):
     if correo.evento == Evento.PRUEBA:
         return correo.destinatario, correo.asunto, correo.mensaje, ''
+    if correo.evento == Evento.INVITACION:
+        usuario = correo.usuario
+        if (not puede_confirmar_profesional(usuario) or correo.destinatario != usuario.email
+                or ahora - correo.creado >= timedelta(hours=24)):
+            return None
+        ruta = reverse('confirmar_cuenta_profesional')
+        enlace = f'{settings.CORREOS_URL_PUBLICA}{ruta}#{usuario.pk}:{token_invitacion.make_token(usuario)}'
+        return (
+            usuario.email, 'Confirma tu cuenta profesional | RG Beauty',
+            f'Tu cuenta profesional en RG Beauty ya está creada. Confírmala para entrar a tu agenda.\n\n'
+            f'{enlace}\n\n'
+            'El enlace vence en una hora y se puede usar una sola vez.', enlace,
+        )
     if correo.evento == Evento.RECUPERACION:
         usuario = correo.usuario
         if usuario is None or not puede_recuperar_clave(usuario) or ahora - correo.creado >= timedelta(minutes=30):
@@ -313,7 +342,7 @@ def _tomar_correo(pk, ahora, configuracion):
     ).first()
     if correo is None:
         return None
-    automatico = correo.evento not in (Evento.PRUEBA, Evento.RECUPERACION)
+    automatico = correo.evento not in EVENTOS_DE_CUENTA
     permitido = not automatico or (configuracion.activa and correo.evento in configuracion.eventos)
     contenido = _contenido(correo, ahora) if permitido or correo.evento == Evento.RECORDATORIO else None
     if correo.evento == Evento.RECORDATORIO and contenido is not None:
@@ -352,10 +381,10 @@ def procesar_correo(pk):
     tomado = _tomar_correo(pk, ahora, ConfiguracionCorreos.actual())
     if tomado is None:
         return False
-    correo, (destinatario, asunto, mensaje, enlace_recuperacion) = tomado
+    correo, (destinatario, asunto, mensaje, enlace_privado) = tomado
     try:
         if not _enviar(asunto, mensaje, destinatario, correo.pk, evento=correo.evento,
-                       enlace_recuperacion=enlace_recuperacion):
+                       enlace_privado=enlace_privado):
             raise ErrorCorreo('El servicio de envío no aceptó el correo.', reintentable=True)
     except ErrorCorreo as error:
         fallo = error
