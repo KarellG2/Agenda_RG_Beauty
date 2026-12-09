@@ -2,7 +2,7 @@
 {% load static %}
 
 {% block page_styles %}
-<link rel="stylesheet" href="{% static 'acceso.css' %}?v=6">
+<link rel="stylesheet" href="{% static 'acceso.css' %}?v=7">
 {% endblock %}
 
 {% block topbar %}{% endblock %}
@@ -38,7 +38,11 @@
                 </div>
                 <div class="auth-field">
                     <label for="{{ form.password.id_for_label }}">Contraseña</label>
-                    {{ form.password }}
+                    <div class="auth-password">
+                        {{ form.password }}
+                        <button type="button" class="btn-outline" data-password-toggle aria-controls="{{ form.password.id_for_label }}" hidden>Mostrar</button>
+                    </div>
+                    <script src="{% static 'mostrar-contrasena.js' %}" defer></script>
                     {% if form.password.help_text %}
                         <small class="auth-ayuda" id="{{ form.password.auto_id }}_helptext">{{ form.password.help_text }}</small>
                     {% endif %}

@@ -221,7 +221,7 @@ def reserva_se_superpone(servicio, fecha, hora, excluir_reserva=None, reservas_e
         ).exclude(estado='cancelado').select_related('id_personal_servicio')
 
     for reserva in reservas_existentes:
-        if excluir_reserva and reserva.pk == excluir_reserva.pk:
+        if reserva.confirmacion_vencida or (excluir_reserva and reserva.pk == excluir_reserva.pk):
             continue
         inicio_existente = datetime.combine(fecha, reserva.hora)
         fin_existente = inicio_existente + timedelta(
@@ -726,8 +726,12 @@ class ReservaClienteForm(ReservaForm):
         fecha = cleaned_data.get('fecha')
         hora = cleaned_data.get('hora')
         ahora = timezone.localtime()
-        if fecha == ahora.date() and hora and datetime.strptime(hora, '%H:%M').time() <= ahora.time():
-            self.add_error('hora', 'Elige una hora futura.')
+        if fecha == ahora.date() and hora:
+            hora_cita = datetime.strptime(hora, '%H:%M').time()
+            if hora_cita <= ahora.time():
+                self.add_error('hora', 'Elige una hora futura.')
+            elif not self.permitir_cliente_existente and Reserva.limite_para_confirmar(fecha, hora_cita, ahora) <= ahora:
+                self.add_error('hora', 'Elige una hora con más de 30 minutos de anticipación.')
         if profesional and servicio and servicio.id_personal_id != profesional.pk:
             self.add_error(
                 'id_personal_servicio',
@@ -817,6 +821,9 @@ class ReagendarReservaForm(forms.ModelForm):
         ahora = timezone.localtime()
         if (fecha, hora) <= (ahora.date(), ahora.time()):
             self.add_error('fecha', 'Elige una fecha y hora futuras.')
+        elif (self.instance.vence_confirmacion and not self.instance.id_abono_id
+              and Reserva.limite_para_confirmar(fecha, hora, ahora) <= ahora):
+            self.add_error('hora', 'Elige una hora con más de 30 minutos de anticipación.')
         elif reserva_se_superpone(
             self.instance.id_personal_servicio, fecha, hora, excluir_reserva=self.instance,
         ):
@@ -824,7 +831,8 @@ class ReagendarReservaForm(forms.ModelForm):
         return datos
 
 
-def horarios_para_servicio(servicio, fecha, excluir_reserva=None, *, incluir_horas_pasadas=False):
+def horarios_para_servicio(servicio, fecha, excluir_reserva=None, *, incluir_horas_pasadas=False,
+                           exigir_plazo_confirmacion=False):
     ahora = timezone.localtime()
     if fecha < ahora.date():
         return []
@@ -846,6 +854,7 @@ def horarios_para_servicio(servicio, fecha, excluir_reserva=None, *, incluir_hor
         hora = datetime.strptime(valor, '%H:%M').time()
         if (
             (incluir_horas_pasadas or (fecha, hora) > (ahora.date(), ahora.time()))
+            and (not exigir_plazo_confirmacion or Reserva.limite_para_confirmar(fecha, hora, ahora) > ahora)
             and not intervalo_bloqueado(hora, duracion, bloqueos)
             and not reserva_se_superpone(servicio, fecha, hora, reservas_existentes=ocupadas)
         ):

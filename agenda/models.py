@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import uuid4
 
@@ -338,6 +338,7 @@ class Reserva(models.Model):
     fecha = models.DateField()
     hora = models.TimeField()
     recordatorio_habilitado = models.BooleanField(default=False)
+    vence_confirmacion = models.DateTimeField(null=True, blank=True, db_index=True, editable=False)
 
     estado = models.CharField(
         max_length=20,
@@ -457,9 +458,32 @@ class Reserva(models.Model):
             and self.saldo_restante > 0
         )
 
+    @staticmethod
+    def limite_para_confirmar(fecha, hora, ahora):
+        inicio = timezone.make_aware(datetime.combine(fecha, hora)).astimezone(UTC)
+        if fecha == timezone.localdate(ahora):
+            return inicio - timedelta(minutes=30)
+        return min(ahora.astimezone(UTC) + timedelta(hours=24), inicio)
+
+    @property
+    def confirmacion_vencida(self):
+        return bool(self.estado == 'pendiente' and not self.id_abono_id and self.vence_confirmacion
+                    and self.vence_confirmacion <= timezone.now())
+
+    @classmethod
+    def confirmaciones_vencidas(cls):
+        return models.Q(estado='pendiente', id_abono__isnull=True, vence_confirmacion__lte=timezone.now())
+
+    @property
+    def aviso_confirmacion(self):
+        if self.vence_confirmacion and self.estado == 'pendiente' and not self.id_abono_id:
+            limite = timezone.localtime(self.vence_confirmacion)
+            return f'Confirma la cita con un abono o el pago total antes del {limite:%d/%m/%Y a las %H:%M}. Si vence el plazo, la cita se cancela automáticamente.'
+        return ''
+
     @property
     def estado_cliente(self):
-        if self.estado == 'cancelado':
+        if self.estado == 'cancelado' or self.confirmacion_vencida:
             return 'Cancelada'
         if not self.id_abono_id:
             return 'Pendiente'
@@ -468,7 +492,7 @@ class Reserva(models.Model):
     @property
     def gestionable_por_cliente(self):
         ahora = timezone.localtime()
-        return self.estado != 'cancelado' and (self.fecha, self.hora) > (ahora.date(), ahora.time())
+        return self.estado != 'cancelado' and not self.confirmacion_vencida and (self.fecha, self.hora) > (ahora.date(), ahora.time())
 
     def __str__(self):
         return f"Reserva {self.id_reserva}"

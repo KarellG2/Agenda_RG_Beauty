@@ -331,7 +331,7 @@ CREATE TABLE `django_migrations` (
   `name` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
   `applied` datetime(6) NOT NULL,
   PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=57 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=58 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `django_session` (
   `session_key` varchar(40) COLLATE utf8mb4_unicode_ci NOT NULL,
@@ -440,6 +440,7 @@ CREATE TABLE `reserva` (
   `referencia_mercado_pago` char(32) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `porcentaje_abono_acordado` smallint unsigned DEFAULT NULL,
   `recordatorio_habilitado` tinyint(1) NOT NULL,
+  `vence_confirmacion` datetime(6) DEFAULT NULL,
   PRIMARY KEY (`id_reserva`),
   UNIQUE KEY `id_abono` (`id_abono`),
   UNIQUE KEY `referencia_mercado_pago` (`referencia_mercado_pago`),
@@ -447,6 +448,7 @@ CREATE TABLE `reserva` (
   KEY `reserva_id_cliente_54ffb038_fk_cliente_id_cliente` (`id_cliente`),
   KEY `reserva_fecha_hora_idx` (`fecha`,`hora`),
   KEY `reserva_personal_fecha_idx` (`id_personal`,`fecha`,`hora`),
+  KEY `reserva_vence_confirmacion_5b28bd77` (`vence_confirmacion`),
   CONSTRAINT `reserva_id_abono_b4628753_fk_pago_abono_id_abono` FOREIGN KEY (`id_abono`) REFERENCES `pago_abono` (`id_abono`),
   CONSTRAINT `reserva_id_cliente_54ffb038_fk_cliente_id_cliente` FOREIGN KEY (`id_cliente`) REFERENCES `cliente` (`id_cliente`),
   CONSTRAINT `reserva_id_personal_fa0ee867_fk_personal_id_personal` FOREIGN KEY (`id_personal`) REFERENCES `personal` (`id_personal`),
@@ -744,6 +746,7 @@ INSERT INTO `django_migrations` (`id`, `app`, `name`, `applied`) VALUES
     (53, 'sessions', '0001_initial', '2026-12-06 21:56:30.190189'),
     (54, 'agenda', '0026_foto_servicio', UTC_TIMESTAMP(6)),
     (55, 'agenda', '0027_fotos_catalogo', UTC_TIMESTAMP(6)),
-    (56, 'agenda', '0028_confirmacion_profesional', UTC_TIMESTAMP(6));
+    (56, 'agenda', '0028_confirmacion_profesional', UTC_TIMESTAMP(6)),
+    (57, 'agenda', '0029_vencimiento_confirmacion', UTC_TIMESTAMP(6));
 
 SET SESSION FOREIGN_KEY_CHECKS = @RG_BEAUTY_FK_ANTERIOR;

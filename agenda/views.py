@@ -108,7 +108,7 @@ def landing_cliente(request):
     citas = Reserva.objects.filter(
         Q(fecha__gt=ahora.date()) | Q(fecha=ahora.date(), hora__gt=ahora.time()),
         id_cliente=cliente,
-    ).exclude(estado='cancelado').select_related(
+    ).exclude(estado='cancelado').exclude(Reserva.confirmaciones_vencidas()).select_related(
         'id_personal',
         'id_personal_servicio__id_servicio',
     ).order_by('fecha', 'hora')
@@ -126,6 +126,7 @@ def dashboard(request):
 @never_cache
 @user_passes_test(es_cliente, login_url='login_cliente')
 def ver_citas_cliente(request):
+    correos.cancelar_reservas_vencidas()
     cliente = _cliente_actual(request)
     if cliente is None:
         return redirect('login_cliente')
@@ -328,7 +329,7 @@ def pagar_cita_cliente(request, pk=None):
             modalidad_pago=Reserva.ModalidadPago.ABONO,
             precio_acordado__gt=F('id_abono__valor') + F('id_abono__saldo_pagado'),
         ),
-    ).exclude(estado='cancelado').filter(
+    ).exclude(estado='cancelado').exclude(Reserva.confirmaciones_vencidas()).filter(
         Q(fecha__gt=ahora.date()) | Q(fecha=ahora.date(), hora__gt=ahora.time()),
     ).select_related('id_abono__checkout_saldo', 'id_personal_servicio__id_servicio').order_by('fecha', 'hora', 'pk')
     seleccion = str(pk) if pk is not None else request.GET.get('cita', '')
@@ -391,7 +392,10 @@ def _reagendar_reserva_cliente(request, reserva):
             fecha = date.fromisoformat(request.GET['horarios'])
         except ValueError:
             return JsonResponse({'horarios': []}, status=400)
-        return JsonResponse({'horarios': horarios_para_servicio(reserva.id_personal_servicio, fecha, reserva)})
+        return JsonResponse({'horarios': horarios_para_servicio(
+            reserva.id_personal_servicio, fecha, reserva,
+            exigir_plazo_confirmacion=bool(reserva.vence_confirmacion and not reserva.id_abono_id),
+        )})
     if not reserva.gestionable_por_cliente:
         messages.error(request, 'Esta cita ya no se puede reagendar.')
         return redirect('ver_citas_cliente')
@@ -406,7 +410,10 @@ def _reagendar_reserva_cliente(request, reserva):
             if form.is_valid() and _validar_horario_al_guardar(
                 form, reserva.id_personal_servicio, reserva.fecha, reserva.hora, reserva,
             ):
-                reserva.save(update_fields=['fecha', 'hora'])
+                if reserva.vence_confirmacion and not reserva.id_abono_id:
+                    limite = Reserva.limite_para_confirmar(reserva.fecha, reserva.hora, timezone.now())
+                    reserva.vence_confirmacion = min(reserva.vence_confirmacion, limite)
+                reserva.save(update_fields=['fecha', 'hora', 'vence_confirmacion'])
                 if (reserva.fecha, reserva.hora) != horario_anterior:
                     _registrar_reagendamiento(request.user, reserva, *horario_anterior)
                     correos.encolar_cita(reserva, correos.Evento.REAGENDAMIENTO)
@@ -498,6 +505,8 @@ def reserva_editar(request, pk):
                     )
                 if acceso_completo and reserva.id_abono_id and reserva.estado != 'cancelado':
                     reserva.estado = 'confirmado'
+                if activar_reserva:
+                    reserva.vence_confirmacion = None
                 reserva.save()
                 form.save_m2m()
                 if reserva.estado == 'cancelado' and estado_anterior != 'cancelado':
@@ -598,7 +607,9 @@ def agendar_cita(request):
         if not (0 < len(servicio_id) <= 10 and servicio_id.isascii() and servicio_id.isdecimal()):
             return JsonResponse({'horarios': []}, status=400)
         servicio = get_object_or_404(ServicioPersonal, pk=servicio_id)
-        return JsonResponse({'horarios': horarios_para_servicio(servicio, fecha)})
+        return JsonResponse({'horarios': horarios_para_servicio(
+            servicio, fecha, exigir_plazo_confirmacion=not puede_gestionar_citas(request.user),
+        )})
 
     cliente = _cliente_actual(request)
     gestion = puede_gestionar_citas(request.user)
@@ -642,6 +653,15 @@ def _guardar_cita_cliente(request, form, cliente=None, *, recordar_sesion=False)
     with transaction.atomic():
         if not _validar_formulario_cita_cliente(form):
             return render(request, 'agendar_cita_cliente.html', {'form': form})
+        vence_confirmacion = None
+        if not gestion:
+            ahora = timezone.now()
+            vence_confirmacion = Reserva.limite_para_confirmar(
+                form.cleaned_data['fecha'], time.fromisoformat(form.cleaned_data['hora']), ahora,
+            )
+            if vence_confirmacion <= ahora:
+                form.add_error('hora', 'Elige una hora con más de 30 minutos de anticipación.')
+                return render(request, 'agendar_cita_cliente.html', {'form': form})
         if cliente is None:
             try:
                 with transaction.atomic():
@@ -675,6 +695,7 @@ def _guardar_cita_cliente(request, form, cliente=None, *, recordar_sesion=False)
         reserva = form.save(commit=False)
         reserva.id_cliente = cliente
         reserva.id_personal = reserva.id_personal_servicio.id_personal
+        reserva.vence_confirmacion = vence_confirmacion
         reserva.save()
         form.save_m2m()
         usuario = request.user if gestion else cliente.usuario
@@ -691,7 +712,7 @@ def _guardar_cita_cliente(request, form, cliente=None, *, recordar_sesion=False)
         return redirect('agendar_cita_admin')
     if not request.user.is_authenticated:
         _iniciar_sesion_cliente(request, cliente.usuario, recordar_sesion=recordar_sesion)
-    messages.success(request, 'La cita se guardó correctamente.')
+    messages.success(request, f'La cita se guardó correctamente. {reserva.aviso_confirmacion}')
     return redirect('ver_citas_cliente')
 
 #VISTA ADMINISTRACION
@@ -723,6 +744,7 @@ def vista_administracion(request):
             return render(request, 'acceso_denegado.html', status=403)
         return _actualizar_abono(request, 'vista_administracion')
 
+    correos.cancelar_reservas_vencidas()
     hoy = timezone.localdate()
     reservas = Reserva.objects.all()
     personal_actual = None
@@ -1212,7 +1234,7 @@ def _disponibilidad_agenda(inicio, cantidad_dias, personal_id, servicio_id):
             )
         )
     pendientes.difference_update(bloqueados)
-    activas = Reserva.objects.filter(fecha__range=(dias[0], dias[-1])).exclude(estado='cancelado')
+    activas = Reserva.objects.filter(fecha__range=(dias[0], dias[-1])).exclude(estado='cancelado').exclude(Reserva.confirmaciones_vencidas())
     ocupacion_parcial = set()
     if len(opciones) > 1:
         # Agrupa por inicio para detectar ocupación aunque otro profesional esté libre.
@@ -1274,6 +1296,7 @@ def _disponibilidad_agenda(inicio, cantidad_dias, personal_id, servicio_id):
 @never_cache
 @requiere_rol(es_personal)
 def agendar_cita_admin(request):
+    correos.cancelar_reservas_vencidas()
     hoy = timezone.localdate()
     fecha_param = request.GET.get('fecha')
     cliente_busqueda = request.GET.get('cliente', '').strip()
@@ -1835,6 +1858,7 @@ def ejecutar_correos_programados(request):
     token = settings.CORREOS_TAREA_TOKEN
     if not token or not constant_time_compare(request.headers.get('Authorization', ''), f'Bearer {token}'):
         return HttpResponse(status=403)
+    correos.cancelar_reservas_vencidas()
     if not correos.correo_disponible():
         return HttpResponse(status=503)
     return JsonResponse({'enviados': correos.procesar_correos(limite=4)})

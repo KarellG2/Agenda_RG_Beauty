@@ -33,6 +33,7 @@
                     <button type="submit" class="btn-outline">Ver opciones de pago</button>
                 </form>
                 {% if reserva %}
+                    {% if reserva.aviso_confirmacion %}<p class="pago-aviso">{{ reserva.aviso_confirmacion }}</p>{% endif %}
                     {% if enlace_pago_inicial %}
                         <div class="pago-aviso">
                             <p>Confirmación de Mercado Pago pendiente.</p>

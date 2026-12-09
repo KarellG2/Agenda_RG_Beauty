@@ -204,6 +204,16 @@
     font: 0.94rem "Segoe UI", sans-serif;
 }
 
+.auth-password {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+}
+
+.auth-password button[hidden] {
+    display: none;
+}
+
 .auth-field input:focus {
     border-color: var(--button);
     outline: 3px solid var(--button-soft);

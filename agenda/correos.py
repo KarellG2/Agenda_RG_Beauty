@@ -29,6 +29,7 @@ from django.utils.http import urlsafe_base64_encode
 from .invitaciones import puede_confirmar_profesional, token_invitacion
 from .models import ConfiguracionCorreos, CorreoAgenda, Reserva
 from .permisos import GRUPO_ASISTENTES, es_profesional, grupo_acceso
+from .utility import registrar_accion_reserva
 
 
 logger = logging.getLogger(__name__)
@@ -213,6 +214,8 @@ def encolar_cita(reserva, evento, *, monto=None, clave=None, inmediato=True, con
         Evento.REAGENDAMIENTO: 'Tu cita fue reagendada. Estos son los datos actualizados.',
         Evento.RECORDATORIO: 'Te recordamos tu próxima cita en RG Beauty.',
     }[evento]
+    if evento == Evento.RESERVA and reserva.aviso_confirmacion:
+        cuerpo += f'\n{reserva.aviso_confirmacion}'
     if evento in (Evento.ABONO, Evento.TOTAL) and reserva.estado != 'cancelado':
         cuerpo += '\nTu cita está confirmada.'
     if evento == Evento.SALDO and saldo == 0:
@@ -403,6 +406,19 @@ def procesar_correo(pk):
         logger.warning('Correo %s: %s', correo.pk, fallo)
     CorreoAgenda.objects.filter(pk=pk, estado=Estado.ENVIANDO, intentos=correo.intentos).update(**cambios)
     return fallo is None
+
+
+def cancelar_reservas_vencidas():
+    vencidas = Reserva.objects.filter(Reserva.confirmaciones_vencidas())
+    for pk in vencidas.order_by('vence_confirmacion', 'pk').values_list('pk', flat=True)[:25]:
+        with transaction.atomic():
+            reserva = vencidas.select_for_update().filter(pk=pk).first()
+            if reserva is None:
+                continue
+            reserva.estado = 'cancelado'
+            reserva.save(update_fields=['estado'])
+            registrar_accion_reserva(reserva, 'Se canceló automáticamente la reserva al vencer el plazo de confirmación.')
+            encolar_cita(reserva, Evento.CANCELACION, inmediato=False)
 
 
 def procesar_correos(limite=10):

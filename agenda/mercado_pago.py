@@ -60,7 +60,7 @@ def _api(ruta, contenido=None, *, metodo=None):
 def crear_checkout(reserva):
     importe, enlace, _ = _crear_preferencia(
         reserva, str(reserva.referencia_mercado_pago), reserva.importe_pago_solicitado, reserva.etiqueta_pago,
-        _vencimiento_reserva(reserva),
+        reserva.vence_confirmacion or _vencimiento_reserva(reserva),
     )
     return importe, enlace
 
@@ -179,6 +179,9 @@ def verificar_pago(pago_id):
             if reserva.id_abono.pago_mercado_pago != pago_id:
                 logger.warning('Pago adicional de Mercado Pago %s para la reserva %s', pago_id, reserva.pk)
             return
+        if reserva.confirmacion_vencida:
+            reserva.estado = 'cancelado'
+            logger.warning('Pago recibido fuera del plazo para la reserva %s. Revisar devolución.', reserva.pk)
         reserva.id_abono = PagoAbono.objects.create(
             valor=importe,
             fecha=timezone.localdate(),

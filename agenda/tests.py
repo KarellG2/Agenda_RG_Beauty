@@ -2999,6 +2999,52 @@ class ClienteAccountTests(TestCase):
         data.update(overrides)
         return self.client.post(reverse('agendar_cita'), data)
 
+    def test_reserva_para_manana_da_un_dia_para_abonar(self):
+        hoy = timezone.localdate()
+        inicio = timezone.make_aware(datetime.combine(hoy, time(9)))
+        fecha = hoy + timedelta(days=1)
+        with patch('django.utils.timezone.now', return_value=inicio):
+            self.assertRedirects(self.reservar(fecha=fecha.isoformat()), reverse('verificar_codigo'))
+            self.assertRedirects(
+                self.client.post(reverse('verificar_codigo'), {'codigo': '482731'}), reverse('ver_citas_cliente'),
+            )
+        reserva = Reserva.objects.get()
+        self.assertEqual(reserva.vence_confirmacion, inicio + timedelta(hours=24))
+        self.assertContains(self.client.get(reverse('ver_citas_cliente')), reserva.aviso_confirmacion)
+
+    def test_reserva_de_hoy_vence_treinta_minutos_antes(self):
+        hoy = timezone.localdate()
+        limite = timezone.make_aware(datetime.combine(hoy, time(9, 30)))
+        with patch('django.utils.timezone.now', return_value=limite):
+            respuesta = self.reservar(fecha=hoy.isoformat())
+            self.assertContains(respuesta, 'Elige una hora con más de 30 minutos de anticipación.')
+        with patch('django.utils.timezone.now', return_value=limite - timedelta(minutes=1)):
+            self.assertRedirects(self.reservar(fecha=hoy.isoformat()), reverse('verificar_codigo'))
+            self.assertRedirects(
+                self.client.post(reverse('verificar_codigo'), {'codigo': '482731'}), reverse('ver_citas_cliente'),
+            )
+        self.assertEqual(Reserva.objects.get().vence_confirmacion, limite)
+
+    def test_reserva_vencida_libera_hora_y_bloquea_pago(self):
+        fecha = timezone.localdate() + timedelta(days=1)
+        self.assertRedirects(self.reservar(fecha=fecha.isoformat()), reverse('verificar_codigo'))
+        self.assertRedirects(
+            self.client.post(reverse('verificar_codigo'), {'codigo': '482731'}), reverse('ver_citas_cliente'),
+        )
+        reserva = Reserva.objects.get()
+        self.assertGreater(reserva.vence_confirmacion, timezone.now() + timedelta(minutes=29))
+        self.assertContains(self.client.get(reverse('ver_citas_cliente')), 'Si vence el plazo, la cita se cancela automáticamente.')
+        self.assertIn('Si vence el plazo', CorreoAgenda.objects.get(reserva=reserva, evento=CorreoAgenda.Evento.RESERVA).mensaje)
+        Reserva.objects.filter(pk=reserva.pk).update(vence_confirmacion=timezone.now() - timedelta(seconds=1))
+        from .forms import horarios_para_servicio
+        self.assertIn('10:00', dict(horarios_para_servicio(self.asignacion, fecha)))
+        self.client.post(reverse('pagar_cita_cliente'), {'cita': reserva.pk, 'modalidad': 'abono'})
+        reserva.refresh_from_db()
+        self.assertIsNone(reserva.id_abono_id)
+        self.client.get(reverse('ver_citas_cliente'))
+        reserva.refresh_from_db()
+        self.assertEqual(reserva.estado, 'cancelado')
+
     def test_reserva_crea_cuenta_cliente_y_deja_sesion_iniciada(self):
         response = self.reservar(telefono_cliente='56 9 1234 5678')
         self.assertRedirects(response, reverse('verificar_codigo'))
