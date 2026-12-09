@@ -31,7 +31,9 @@
                         <img src="{% static 'assets/Icon.png' %}" alt="Logo de RG Beauty" class="icon"> <!-- Logo de RG Beauty -->
                     </a>
                     {% if not user.is_authenticated %}
+                    {% block acceso_destacado %}
                     <a href="{% url 'acceso' %}" class="toggle-btn" aria-label="Iniciar sesión">Iniciar sesión</a>
+                    {% endblock %}
                     {% endif %}
 
                     <div class="header-buttons">

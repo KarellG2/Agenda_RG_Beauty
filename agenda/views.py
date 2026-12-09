@@ -890,28 +890,12 @@ def vista_administracion(request):
     })
 
 
-def _mostrar_configuracion(request, form_bloqueo=None, form_abono=None, form_respaldo=None,
+def _mostrar_configuracion(request, form_bloqueo=None, form_abono=None,
                            form_correos=None, form_correo_prueba=None):
     bloqueos = BloqueoAgenda.objects.filter(dia_id__gte=timezone.localdate()).select_related('personal').order_by(
         'dia_id', 'desde', 'pk',
     )
     acceso_respaldo = puede_descargar_respaldo(request.user)
-    contexto_respaldo = {}
-    if acceso_respaldo:
-        ahora = timezone.now()
-        programa = ProgramacionRespaldo.objects.filter(pk=1).first() or ProgramacionRespaldo()
-        contexto_respaldo = {
-            'form_respaldo': form_respaldo if form_respaldo is not None else ProgramacionRespaldoForm(instance=programa),
-            'programa_respaldo': programa,
-            'ahora_respaldo': ahora,
-            'almacenamiento_respaldo': bool(settings.RESPALDOS_ALMACENAMIENTO),
-            'programador_conectado': bool(
-                programa.ultima_revision and programa.ultima_revision >= ahora - timedelta(minutes=35),
-            ),
-            'respaldos': Paginator(RespaldoProgramado.objects.order_by('-fecha', '-pk'), 5).get_page(
-                request.GET.get('respaldo_pagina'),
-            ),
-        }
     return render(request, 'configuracion_admin.html', {
         'form_bloqueo': form_bloqueo if form_bloqueo is not None else BloqueoAgendaForm(),
         'permite_rango_bloqueo': es_duena(request.user),
@@ -929,7 +913,6 @@ def _mostrar_configuracion(request, form_bloqueo=None, form_abono=None, form_res
         ),
         'correo_disponible': correos.correo_disponible(),
         'consumo_correos': correos.consumo_diario(),
-        **contexto_respaldo,
     })
 
 
@@ -1026,13 +1009,16 @@ def _probar_correo(request):
 def programar_respaldo(request):
     form = ProgramacionRespaldoForm(request.POST)
     if not form.is_valid():
-        return _mostrar_configuracion(request, form_respaldo=form)
+        for errores in form.errors.values():
+            for error in errores:
+                messages.error(request, error)
+        return redirect('configuracion_admin')
 
     activa = form.cleaned_data['activa']
     cada_horas = form.cleaned_data['cada_horas']
     if activa and not settings.RESPALDOS_ALMACENAMIENTO:
-        form.add_error(None, 'Primero conecta el almacenamiento privado de respaldos.')
-        return _mostrar_configuracion(request, form_respaldo=form)
+        messages.error(request, 'Primero conecta el almacenamiento privado de respaldos.')
+        return redirect('configuracion_admin')
 
     with transaction.atomic():
         programa, _ = ProgramacionRespaldo.objects.select_for_update().get_or_create(pk=1)

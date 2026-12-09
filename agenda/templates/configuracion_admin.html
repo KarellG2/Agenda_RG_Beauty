@@ -68,67 +68,6 @@
                         <button type="button" class="btn-outline" id="respaldo-detener" hidden>Detener</button>
                     </div>
 
-                    <details class="configuracion-respaldos"{% if form_respaldo.errors or request.GET.respaldo_pagina %} open{% endif %}>
-                        <summary>Programación en el servidor</summary>
-                        <div class="configuracion-respaldos-servidor">
-                            <h3>Programación automática</h3>
-                            <p class="configuracion-respaldo-estado">
-                                {% if not almacenamiento_respaldo %}
-                                    Falta conectar el almacenamiento privado de respaldos.
-                                {% elif programa_respaldo.activa %}
-                                    Activa · Cada {{ programa_respaldo.cada_horas }} h
-                                    {% if not programador_conectado %}
-                                        <br>Esperando al programador del servidor.
-                                    {% elif programa_respaldo.fallo_reciente %}
-                                        <br>Falló el último respaldo. Se volverá a intentar.
-                                    {% elif programa_respaldo.proximo <= ahora_respaldo %}
-                                        <br>Siguiente copia pendiente de ejecución.
-                                    {% else %}
-                                        <br>Próxima copia {{ programa_respaldo.proximo|date:'d/m/Y H:i' }} aprox.
-                                    {% endif %}
-                                {% else %}
-                                    Pausada
-                                {% endif %}
-                            </p>
-                            {% if almacenamiento_respaldo or programa_respaldo.activa or form_respaldo.errors %}
-                                <form class="configuracion-form" method="post" action="{% url 'programar_respaldo' %}">
-                                    {% csrf_token %}
-                                    {{ form_respaldo.non_field_errors }}
-                                    <div class="configuracion-interruptor">
-                                        {{ form_respaldo.activa }} {{ form_respaldo.activa.label_tag }}
-                                        {{ form_respaldo.activa.errors }}
-                                    </div>
-                                    {% include "includes/campo_reserva.html" with campo=form_respaldo.cada_horas %}
-                                    <button class="primary-btn" type="submit">Guardar programación</button>
-                                </form>
-                            {% endif %}
-                        </div>
-
-                        <div class="configuracion-respaldos">
-                            <h3>Copias automáticas</h3>
-                            {% if respaldos %}
-                                <ul class="configuracion-bloqueos">
-                                    {% for respaldo in respaldos %}
-                                        <li>
-                                            <strong>{{ respaldo.fecha|date:'d/m/Y H:i' }}</strong>
-                                            <a class="btn-outline" href="{% url 'descargar_respaldo_programado' respaldo.pk %}" aria-label="Descargar copia del {{ respaldo.fecha|date:'d/m/Y H:i' }}">Descargar copia</a>
-                                        </li>
-                                    {% endfor %}
-                                </ul>
-                                {% if respaldos.has_other_pages %}
-                                    <nav class="admin-table-pagination" aria-label="Páginas de copias automáticas">
-                                        <span>Página {{ respaldos.number }} de {{ respaldos.paginator.num_pages }}</span>
-                                        <div class="admin-table-page-actions">
-                                            {% if respaldos.has_previous %}<a class="btn-outline" href="{% querystring respaldo_pagina=respaldos.previous_page_number %}">Anterior</a>{% endif %}
-                                            {% if respaldos.has_next %}<a class="btn-outline" href="{% querystring respaldo_pagina=respaldos.next_page_number %}">Siguiente</a>{% endif %}
-                                        </div>
-                                    </nav>
-                                {% endif %}
-                            {% else %}
-                                <p class="configuracion-vacio">Todavía no hay copias automáticas.</p>
-                            {% endif %}
-                        </div>
-                    </details>
                 </section>
             {% endif %}
         </div>

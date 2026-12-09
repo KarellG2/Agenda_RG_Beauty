@@ -216,10 +216,6 @@
     font: 600 .88rem "Segoe UI", sans-serif;
 }
 
-.configuracion-respaldos-servidor {
-    margin-top: 16px;
-}
-
 .configuracion-interruptor {
     display: flex;
     align-items: center;

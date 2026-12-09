@@ -174,7 +174,9 @@ class RespaldoTests(TransactionTestCase):
             'OPTIONS': {'location': carpeta},
         }):
             self.assertRedirects(self.client.post(url, {'activa': 'on', 'cada_horas': 6}), self.configuracion_url)
-            self.assertContains(self.client.get(self.configuracion_url), 'Esperando al programador')
+            configuracion = self.client.get(self.configuracion_url)
+            self.assertNotContains(configuracion, 'Programación en el servidor')
+            self.assertNotContains(configuracion, 'Copias automáticas')
             call_command('ejecutar_respaldos_programados', stdout=StringIO())
             copia = RespaldoProgramado.objects.get()
             programa = ProgramacionRespaldo.objects.get()
@@ -183,7 +185,6 @@ class RespaldoTests(TransactionTestCase):
             self.assertEqual(RespaldoProgramado.objects.count(), 1)
 
             detalle = reverse('descargar_respaldo_programado', args=[copia.pk])
-            self.assertContains(self.client.get(self.configuracion_url), detalle)
             respuesta = self.client.get(detalle)
             self.assertEqual(respuesta['Content-Type'], 'application/gzip')
             self.assertIn('no-store', respuesta['Cache-Control'])
@@ -200,7 +201,6 @@ class RespaldoTests(TransactionTestCase):
             programa.refresh_from_db()
             self.assertFalse(programa.activa)
             self.assertEqual(RespaldoProgramado.objects.count(), 1)
-            self.assertContains(self.client.get(self.configuracion_url), 'Pausada')
 
     def test_solo_superusuarios_pueden_programar_y_descargar_copias(self):
         url = reverse('programar_respaldo')
@@ -223,9 +223,9 @@ class RespaldoTests(TransactionTestCase):
         self.client.force_login(self.admin)
         url = reverse('programar_respaldo')
         respuesta = self.client.post(url, {'activa': 'on', 'cada_horas': 0})
-        self.assertIn('cada_horas', respuesta.context['form_respaldo'].errors)
+        self.assertRedirects(respuesta, self.configuracion_url)
         self.assertContains(
-            self.client.post(url, {'activa': 'on', 'cada_horas': 6}),
+            self.client.post(url, {'activa': 'on', 'cada_horas': 6}, follow=True),
             'Primero conecta el almacenamiento privado de respaldos.',
         )
         self.assertFalse(ProgramacionRespaldo.objects.exists())
