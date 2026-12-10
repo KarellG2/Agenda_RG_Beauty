@@ -10,7 +10,7 @@
     <header class="agenda-header">
         <h1>Configuración</h1>
         {% if puede_consultar_django %}
-            <a class="btn-outline" href="{% url 'confirmar_admin_django' %}">Ver base de datos Django</a>
+            <a class="btn-outline" href="{% url 'confirmar_admin_django' %}{% if puede_administrar_django %}?panel=administracion{% endif %}">{% if puede_administrar_django %}Administrar base de datos Django{% else %}Ver base de datos Django{% endif %}</a>
         {% endif %}
     </header>
 

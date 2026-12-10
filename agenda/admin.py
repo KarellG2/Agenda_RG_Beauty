@@ -35,6 +35,16 @@ class ConsultaDjango(PanelDjango):
     site_url = '/configuracion/'
 
 
+class DatosAgendaAdmin(admin.ModelAdmin):
+    def has_module_permission(self, request):
+        return self.admin_site.has_permission(request)
+
+    def has_view_permission(self, request, obj=None):
+        return self.admin_site.has_permission(request)
+
+    has_add_permission = has_change_permission = has_delete_permission = has_view_permission
+
+
 consulta_django = ConsultaDjango(name='consulta_django')
 
 

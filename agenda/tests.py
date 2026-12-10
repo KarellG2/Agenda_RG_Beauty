@@ -2942,12 +2942,27 @@ class ConsultaDjangoTests(TestCase):
         with patch('agenda.seguridad_acceso.timezone.now', return_value=timezone.now() + timedelta(minutes=16)):
             self.assertEqual(self.client.get(self.clientes).status_code, 302)
 
-    def test_desarrollador_no_ve_el_boton_ni_puede_confirmar_acceso(self):
-        desarrollador = crear_usuario_con_grupo(GRUPO_DESARROLLADORES, username='dev-sin-base', password=self.clave)
+    def test_desarrollador_confirma_su_clave_y_administra_datos_de_agenda(self):
+        desarrollador = crear_usuario_con_grupo(GRUPO_DESARROLLADORES, username='dev-base', password=self.clave)
         self.client.force_login(desarrollador)
-        self.assertNotContains(self.client.get(reverse('configuracion_admin')), 'Ver base de datos Django')
-        self.assertEqual(self.client.post(self.confirmar, {'password': self.clave}).status_code, 403)
-        self.assertEqual(self.client.get(self.clientes, follow=True).status_code, 403)
+        confirmar = f'{self.confirmar}?panel=administracion'
+        panel = reverse('admin:index')
+        listado = reverse('admin:agenda_categoriaservicio_changelist')
+        crear = reverse('admin:agenda_categoriaservicio_add')
+        self.assertContains(self.client.get(reverse('configuracion_admin')), 'Administrar base de datos Django')
+        self.assertRedirects(self.client.get(crear, follow=True), confirmar)
+        self.assertRedirects(self.client.post(confirmar, {'password': self.clave}), panel)
+        self.assertContains(self.client.get(panel), reverse('admin:agenda_cliente_changelist'))
+        self.assertRedirects(self.client.post(crear, {'nombre': 'Categoría de prueba', 'descripcion': ''}), listado)
+        categoria = CategoriaServicio.objects.get(nombre='Categoría de prueba')
+        editar = reverse('admin:agenda_categoriaservicio_change', args=[categoria.pk])
+        self.assertRedirects(self.client.post(editar, {'nombre': 'Categoría editada', 'descripcion': ''}), listado)
+        categoria.refresh_from_db()
+        self.assertEqual(categoria.nombre, 'Categoría editada')
+        eliminar = reverse('admin:agenda_categoriaservicio_delete', args=[categoria.pk])
+        self.assertRedirects(self.client.post(eliminar, {'post': 'yes'}), listado)
+        self.assertFalse(CategoriaServicio.objects.filter(pk=categoria.pk).exists())
+        self.assertEqual(self.client.get(reverse('admin:auth_user_changelist')).status_code, 403)
 
     def test_panel_tecnico_tambien_exige_confirmacion_con_csrf(self):
         admin = get_user_model().objects.create_superuser(username='admin-tecnico', password=self.clave)

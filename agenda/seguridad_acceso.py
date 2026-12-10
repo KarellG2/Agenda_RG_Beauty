@@ -3,7 +3,7 @@ from datetime import timedelta
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
-from .permisos import es_duena
+from .permisos import GRUPO_DESARROLLADORES, es_duena, grupo_acceso
 
 
 _SESION_DJANGO = 'confirmacion_panel_django'
@@ -21,7 +21,9 @@ def nombre_login_equipo(nombre):
 
 
 def puede_administrar_django(usuario):
-    return usuario.is_authenticated and usuario.is_active and usuario.is_staff and usuario.is_superuser
+    return usuario.is_authenticated and usuario.is_active and (
+        (usuario.is_staff and usuario.is_superuser) or grupo_acceso(usuario) == GRUPO_DESARROLLADORES
+    )
 
 
 def puede_consultar_django(usuario):

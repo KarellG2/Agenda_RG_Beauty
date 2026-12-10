@@ -905,6 +905,7 @@ def _mostrar_configuracion(request, form_bloqueo=None, form_abono=None,
         'bloqueos': Paginator(bloqueos, 10).get_page(request.GET.get('page')),
         'puede_descargar_respaldo': acceso_respaldo,
         'puede_consultar_django': puede_consultar_django(request.user),
+        'puede_administrar_django': puede_administrar_django(request.user),
         'form_correos': form_correos if form_correos is not None else ConfiguracionCorreosForm(
             instance=ConfiguracionCorreos.actual(),
         ),
