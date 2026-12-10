@@ -2,7 +2,7 @@
 param(
     [Parameter(ParameterSetName = 'Horas')]
     [ValidateRange(1, 744)]
-    [int]$CadaHoras = 6,
+    [int]$CadaHoras = 12,
 
     [Parameter(ParameterSetName = 'Minutos', Mandatory)]
     [ValidateRange(1, 44640)]

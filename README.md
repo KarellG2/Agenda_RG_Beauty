@@ -143,7 +143,7 @@ py -3.12 -m venv .\env\render-admin
 Copia la **External Database URL** de PostgreSQL desde Render y ejecuta el instalador. Guardará la primera copia y, si funciona la conexión, programará la siguiente. La URL queda cifrada con DPAPI para tu usuario de Windows.
 
 ```powershell
-.\programar-respaldo.ps1 -CadaHoras 6 -DesdePortapapeles
+.\programar-respaldo.ps1 -CadaHoras 12 -DesdePortapapeles
 ```
 
 Para programar cada 30 minutos, usa `.\programar-respaldo.ps1 -CadaMinutos 30 -DesdePortapapeles`. Si la credencial ya está guardada, puedes cambiar la frecuencia con `-CadaMinutos 30` o `-CadaHoras 12` usando el mismo instalador.
