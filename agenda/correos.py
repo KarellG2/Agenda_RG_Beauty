@@ -202,7 +202,8 @@ def encolar_cita(reserva, evento, *, monto=None, clave=None, inmediato=True, con
         Reserva.objects.filter(pk=reserva.pk).update(recordatorio_habilitado=True)
         reserva.recordatorio_habilitado = True
     configuracion = configuracion if configuracion is not None else ConfiguracionCorreos.actual()
-    if not configuracion.activa or evento not in configuracion.eventos or not reserva.id_cliente.correo:
+    enviar_correo = configuracion.activa and evento in configuracion.eventos and bool(reserva.id_cliente.correo)
+    if not enviar_correo and evento != Evento.CANCELACION:
         return
     saldo = max(reserva.saldo_restante if reserva.id_abono_id else reserva.precio_cita, 0)
     cuerpo = {
@@ -225,13 +226,15 @@ def encolar_cita(reserva, evento, *, monto=None, clave=None, inmediato=True, con
         'asunto': f'{Evento(evento).label} | RG Beauty',
         'mensaje': f'{cuerpo}\n\n{_datos_cita(reserva)}',
     }
+    if not enviar_correo:
+        valores.update(estado=Estado.DESCARTADO, detalle_error='Cancelación registrada sin envío de correo.')
     if clave:
         correo, creado = CorreoAgenda.objects.get_or_create(clave=clave, defaults=valores)
         if not creado:
             return
     else:
         correo = CorreoAgenda.objects.create(**valores)
-    if inmediato and not settings.PRODUCCION:
+    if enviar_correo and inmediato and not settings.PRODUCCION:
         transaction.on_commit(lambda: procesar_correo(correo.pk), robust=True)
 
 

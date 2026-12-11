@@ -26,6 +26,7 @@ from django.urls import reverse
 from django.templatetags.static import static
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare
+from django.utils.dateparse import parse_datetime
 from django.utils.http import url_has_allowed_host_and_scheme
 from .models import *
 from . import correos, mercado_pago, sms
@@ -863,7 +864,7 @@ def vista_administracion(request):
 
     notificaciones_pendientes = None
     if es_admin(request.user):
-        pendientes = CorreoAgenda.objects.filter(estado=CorreoAgenda.Estado.PENDIENTE)
+        pendientes = CorreoAgenda.objects.all()
         lectura = LecturaNotificaciones.objects.filter(usuario=request.user).first()
         if lectura:
             pendientes = pendientes.filter(creado__gt=lectura.leidas_hasta)
@@ -1835,7 +1836,14 @@ def categoria_servicio_crear(request):
 def notificaciones_admin(request):
     estados = CorreoAgenda.Estado.choices
     estado = request.GET.get('estado', '')
-    registros = CorreoAgenda.objects.order_by('-creado', '-pk')
+    registros = CorreoAgenda.objects.select_related('cliente').order_by('-creado', '-pk')
+    lectura = LecturaNotificaciones.objects.filter(usuario=request.user).first()
+    desde, hasta = request.session.get('notificaciones_recien_leidas', ('', ''))
+    recien_leidas = request.GET.get('lectura') == 'recientes' and bool(hasta)
+    if recien_leidas:
+        registros = registros.filter(creado__lte=parse_datetime(hasta))
+        if desde:
+            registros = registros.filter(creado__gt=parse_datetime(desde))
     if estado in CorreoAgenda.Estado.values:
         registros = registros.filter(estado=estado)
     return render(request, 'notificaciones_admin.html', {
@@ -1844,6 +1852,8 @@ def notificaciones_admin(request):
         'estados_correo': estados,
         'estado_correo': estado,
         'consumo_correos': correos.consumo_diario(),
+        'leidas_hasta': lectura.leidas_hasta if lectura else None,
+        'recien_leidas': recien_leidas,
     })
 
 
@@ -1851,10 +1861,16 @@ def notificaciones_admin(request):
 @requiere_rol(es_admin)
 @require_POST
 def leer_notificaciones(request):
-    LecturaNotificaciones.objects.update_or_create(
-        usuario=request.user, defaults={'leidas_hasta': timezone.now},
-    )
-    return redirect(f"{reverse('notificaciones_admin')}?estado={CorreoAgenda.Estado.PENDIENTE}")
+    with transaction.atomic():
+        lectura, creada = LecturaNotificaciones.objects.select_for_update().get_or_create(
+            usuario=request.user, defaults={'leidas_hasta': timezone.now},
+        )
+        anterior = '' if creada else lectura.leidas_hasta.isoformat()
+        if not creada:
+            lectura.leidas_hasta = timezone.now()
+            lectura.save(update_fields=['leidas_hasta'])
+    request.session['notificaciones_recien_leidas'] = [anterior, lectura.leidas_hasta.isoformat()]
+    return redirect(f"{reverse('notificaciones_admin')}?lectura=recientes")
 
 
 @csrf_exempt

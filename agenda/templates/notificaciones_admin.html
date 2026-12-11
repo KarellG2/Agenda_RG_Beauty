@@ -10,6 +10,9 @@
 
     <section aria-labelledby="notifications-title">
         <h1 class="admin-section-title" id="notifications-title">Notificaciones</h1>
+        {% if recien_leidas %}
+            <p class="admin-section-description">Avisos recién marcados como leídos. <a href="{% url 'notificaciones_admin' %}">Ver todo el historial</a></p>
+        {% endif %}
         <p class="admin-section-description">Hoy · {{ consumo_correos.enviados }} enviados · {{ consumo_correos.fallidos }} fallidos
             · {{ consumo_correos.por_revisar }} por revisar.</p>
         {% if not correo_disponible %}
@@ -37,16 +40,17 @@
                     <thead>
                         <tr>
                             <th scope="col">Evento</th><th scope="col">Registrado</th><th scope="col">Último intento</th>
-                            <th scope="col">Estado</th><th scope="col">Detalle</th>
+                            <th scope="col">Estado del correo</th><th scope="col">Lectura</th><th scope="col">Detalle</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for correo in correos %}
                             <tr>
-                                <td>{{ correo.get_evento_display }}</td>
+                                <td>{{ correo.get_evento_display }}{% if correo.cliente %}<span class="directory-detail">{{ correo.cliente.nombre_c }}</span>{% endif %}</td>
                                 <td>{{ correo.creado|date:"d/m/Y H:i" }}</td>
                                 <td>{{ correo.ultimo_intento|date:"d/m/Y H:i"|default:"—" }}</td>
                                 <td>{{ correo.get_estado_display }}</td>
+                                <td>{% if leidas_hasta and correo.creado <= leidas_hasta %}Leída{% else %}Sin leer{% endif %}</td>
                                 <td>{{ correo.detalle_error|default:"—" }}</td>
                             </tr>
                         {% endfor %}
@@ -55,7 +59,7 @@
             </div>
             {% include "includes/paginacion_tabla.html" with pagina=correos etiqueta="Páginas de notificaciones" %}
         {% else %}
-            <p class="admin-card admin-empty-state">No hay correos registrados con ese filtro.</p>
+            <p class="admin-card admin-empty-state">{% if recien_leidas %}No tienes notificaciones nuevas.{% else %}No hay notificaciones con ese filtro.{% endif %}</p>
         {% endif %}
     </section>
 </div>

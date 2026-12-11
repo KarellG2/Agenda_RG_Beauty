@@ -2,7 +2,7 @@
 {% load static %}
 
 {% block title %}RG Beauty - Vista de la dueña{% endblock %}
-{% block page_styles %}<link rel="stylesheet" href="{% static 'dashboard-rg.css' %}?v=8">{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{% static 'dashboard-rg.css' %}?v=9">{% endblock %}
 {% block topbar %}
 {% include "admin_navbar.html" with active_page="dashboard" %}
 {% endblock %}
@@ -16,7 +16,8 @@
                 {% csrf_token %}
                 <button type="submit" class="dashboard-notificaciones{% if notificaciones_pendientes %} con-pendientes{% endif %}">
                     <span class="dashboard-notificaciones-punto" aria-hidden="true"></span>
-                    {{ notificaciones_pendientes }} {{ notificaciones_pendientes|pluralize:'notificación pendiente,notificaciones pendientes' }}
+                    <span class="dashboard-notificaciones-cantidad">{{ notificaciones_pendientes }}</span>
+                    <span>{{ notificaciones_pendientes|pluralize:'notificación pendiente,notificaciones pendientes' }}</span>
                 </button>
             </form>
         {% endif %}

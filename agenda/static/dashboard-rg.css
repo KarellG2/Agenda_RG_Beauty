@@ -8,27 +8,64 @@
 .dashboard-notificaciones {
     display: inline-flex;
     align-items: center;
-    gap: .38rem;
-    margin-top: .35rem;
-    padding: 0;
-    border: 0;
-    background: transparent;
+    gap: .55rem;
+    max-width: 100%;
+    min-height: 44px;
+    margin-top: .55rem;
+    padding: .45rem .85rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: #fffafc;
     cursor: pointer;
     color: var(--muted);
-    font: 600 .8rem "Segoe UI", sans-serif;
+    font: 700 .85rem/1.2 "Segoe UI", sans-serif;
+    text-align: start;
+}
+
+.dashboard-notificaciones.con-pendientes {
+    border-color: var(--rg-berry);
+    background: var(--rg-berry);
+    color: #fff;
+    box-shadow: 0 4px 12px #852c5033;
+}
+
+.dashboard-notificaciones:hover {
     text-decoration: underline;
     text-underline-offset: .2em;
 }
 
+.dashboard-notificaciones:focus-visible {
+    outline: 2px solid var(--rg-berry);
+    outline-offset: 3px;
+}
+
 .dashboard-notificaciones-punto {
-    width: .45rem;
-    height: .45rem;
+    flex: 0 0 .55rem;
+    height: .55rem;
     border-radius: 50%;
     background: var(--muted);
 }
 
 .dashboard-notificaciones.con-pendientes .dashboard-notificaciones-punto {
-    background: var(--rg-berry);
+    background: #ffddd7;
+    box-shadow: 0 0 0 3px #ffddd74d;
+}
+
+.dashboard-notificaciones-cantidad {
+    display: inline-grid;
+    place-items: center;
+    min-width: 1.5rem;
+    min-height: 1.5rem;
+    padding-inline: .35rem;
+    border-radius: 999px;
+    background: var(--soft);
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+}
+
+.dashboard-notificaciones.con-pendientes .dashboard-notificaciones-cantidad {
+    background: #fff;
+    color: var(--rg-berry);
 }
 
 .rg-dashboard .summary-grid {
