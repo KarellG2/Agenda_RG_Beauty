@@ -72,6 +72,7 @@ urlpatterns = [
 
     # NOTIFICACIONES
     path('notificaciones_admin/', views.notificaciones_admin, name='notificaciones_admin'),
+    path('notificaciones_admin/leer/', views.leer_notificaciones, name='leer_notificaciones'),
     path('tareas/correos/', views.ejecutar_correos_programados, name='ejecutar_correos_programados'),
 
     # AUDITORIA

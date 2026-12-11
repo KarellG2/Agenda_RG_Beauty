@@ -5,6 +5,32 @@
     --rg-gridline: #e9dce2;
 }
 
+.dashboard-notificaciones {
+    display: inline-flex;
+    align-items: center;
+    gap: .38rem;
+    margin-top: .35rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    color: var(--muted);
+    font: 600 .8rem "Segoe UI", sans-serif;
+    text-decoration: underline;
+    text-underline-offset: .2em;
+}
+
+.dashboard-notificaciones-punto {
+    width: .45rem;
+    height: .45rem;
+    border-radius: 50%;
+    background: var(--muted);
+}
+
+.dashboard-notificaciones.con-pendientes .dashboard-notificaciones-punto {
+    background: var(--rg-berry);
+}
+
 .rg-dashboard .summary-grid {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
     gap: 12px;

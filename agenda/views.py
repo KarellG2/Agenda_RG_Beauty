@@ -861,6 +861,13 @@ def vista_administracion(request):
         },
     ]
 
+    notificaciones_pendientes = None
+    if es_admin(request.user):
+        pendientes = CorreoAgenda.objects.filter(estado=CorreoAgenda.Estado.PENDIENTE)
+        lectura = LecturaNotificaciones.objects.filter(usuario=request.user).first()
+        if lectura:
+            pendientes = pendientes.filter(creado__gt=lectura.leidas_hasta)
+        notificaciones_pendientes = pendientes.count()
     return render(request, 'vista_administracion.html', {
         **resumen,
         'resumen_pagos': resumen_pagos,
@@ -887,6 +894,7 @@ def vista_administracion(request):
         ),
         'tasa_cancelacion': tasa_cancelacion,
         'graficos_demanda': graficos_demanda,
+        'notificaciones_pendientes': notificaciones_pendientes,
     })
 
 
@@ -1837,6 +1845,16 @@ def notificaciones_admin(request):
         'estado_correo': estado,
         'consumo_correos': correos.consumo_diario(),
     })
+
+
+@never_cache
+@requiere_rol(es_admin)
+@require_POST
+def leer_notificaciones(request):
+    LecturaNotificaciones.objects.update_or_create(
+        usuario=request.user, defaults={'leidas_hasta': timezone.now},
+    )
+    return redirect(f"{reverse('notificaciones_admin')}?estado={CorreoAgenda.Estado.PENDIENTE}")
 
 
 @csrf_exempt

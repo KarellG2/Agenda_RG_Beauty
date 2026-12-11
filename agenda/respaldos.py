@@ -14,7 +14,7 @@ from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
 from .models import (
-    BloqueoAgenda, ConfirmacionProfesional, DiaAgenda, FotoServicio, PagoSaldoMercadoPago,
+    BloqueoAgenda, ConfirmacionProfesional, DiaAgenda, FotoServicio, LecturaNotificaciones, PagoSaldoMercadoPago,
     ProgramacionRespaldo, RespaldoProgramado,
 )
 from .permisos import es_admin
@@ -53,6 +53,7 @@ def escribir_respaldo(archivo, *, admitir_agenda_anterior=False):
                 ('0019_pago_saldo_mercado_pago', (PagoSaldoMercadoPago,)),
                 ('0026_foto_servicio', (FotoServicio,)),
                 ('0028_confirmacion_profesional', (ConfirmacionProfesional,)),
+                ('0030_lectura_notificaciones', (LecturaNotificaciones,)),
             ):
                 if tablas.isdisjoint(modelo._meta.db_table for modelo in modelos) and not migraciones.filter(name=migracion).exists():
                     excluir.extend(modelo._meta.label_lower for modelo in modelos)

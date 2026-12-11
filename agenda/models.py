@@ -500,6 +500,14 @@ class Reserva(models.Model):
 
 # TABLA NOTIFICACION
 
+class LecturaNotificaciones(models.Model):
+    usuario = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True)
+    leidas_hasta = models.DateTimeField()
+
+    class Meta:
+        db_table = 'lectura_notificaciones'
+
+
 class CorreoAgenda(models.Model):
     class Evento(models.TextChoices):
         RESERVA = 'reserva', 'Reserva creada'

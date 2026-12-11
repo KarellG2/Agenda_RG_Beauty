@@ -174,7 +174,7 @@ CREATE TABLE `auth_permission` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `auth_permission_content_type_id_codename_01ab375a_uniq` (`content_type_id`,`codename`),
   CONSTRAINT `auth_permission_content_type_id_2f476e4b_fk_django_co` FOREIGN KEY (`content_type_id`) REFERENCES `django_content_type` (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=141 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=145 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `auth_user` (
   `id` int NOT NULL AUTO_INCREMENT,
@@ -323,7 +323,7 @@ CREATE TABLE `django_content_type` (
   `model` varchar(100) COLLATE utf8mb4_unicode_ci NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `django_content_type_app_label_model_76bd3d3b_uniq` (`app_label`,`model`)
-) ENGINE=InnoDB AUTO_INCREMENT=36 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=37 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `django_migrations` (
   `id` int NOT NULL AUTO_INCREMENT,
@@ -331,7 +331,7 @@ CREATE TABLE `django_migrations` (
   `name` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
   `applied` datetime(6) NOT NULL,
   PRIMARY KEY (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=58 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=59 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `django_session` (
   `session_key` varchar(40) COLLATE utf8mb4_unicode_ci NOT NULL,
@@ -347,6 +347,13 @@ CREATE TABLE `etiqueta` (
   `color` varchar(20) COLLATE utf8mb4_unicode_ci NOT NULL,
   PRIMARY KEY (`id_etiqueta`),
   UNIQUE KEY `nombre` (`nombre`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `lectura_notificaciones` (
+  `usuario_id` int NOT NULL,
+  `leidas_hasta` datetime(6) NOT NULL,
+  PRIMARY KEY (`usuario_id`),
+  CONSTRAINT `lectura_notificaciones_usuario_id_1905620d_fk_auth_user_id` FOREIGN KEY (`usuario_id`) REFERENCES `auth_user` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `notificacion` (
@@ -546,7 +553,8 @@ INSERT INTO `django_content_type` (`id`, `app_label`, `model`) VALUES
     (32, 'axes', 'accessfailurelog'),
     (33, 'axes', 'accessattemptexpiration'),
     (34, 'agenda', 'fotoservicio'),
-    (35, 'agenda', 'confirmacionprofesional');
+    (35, 'agenda', 'confirmacionprofesional'),
+    (36, 'agenda', 'lecturanotificaciones');
 
 INSERT INTO `auth_permission` (`id`, `name`, `content_type_id`, `codename`) VALUES
     (1, 'Can add log entry', 1, 'add_logentry'),
@@ -688,7 +696,11 @@ INSERT INTO `auth_permission` (`id`, `name`, `content_type_id`, `codename`) VALU
     (137, 'Can add confirmacion profesional', 35, 'add_confirmacionprofesional'),
     (138, 'Can change confirmacion profesional', 35, 'change_confirmacionprofesional'),
     (139, 'Can delete confirmacion profesional', 35, 'delete_confirmacionprofesional'),
-    (140, 'Can view confirmacion profesional', 35, 'view_confirmacionprofesional');
+    (140, 'Can view confirmacion profesional', 35, 'view_confirmacionprofesional'),
+    (141, 'Can add lectura notificaciones', 36, 'add_lecturanotificaciones'),
+    (142, 'Can change lectura notificaciones', 36, 'change_lecturanotificaciones'),
+    (143, 'Can delete lectura notificaciones', 36, 'delete_lecturanotificaciones'),
+    (144, 'Can view lectura notificaciones', 36, 'view_lecturanotificaciones');
 
 INSERT INTO `django_migrations` (`id`, `app`, `name`, `applied`) VALUES
     (1, 'contenttypes', '0001_initial', '2026-12-06 21:56:26.145034'),
@@ -747,6 +759,7 @@ INSERT INTO `django_migrations` (`id`, `app`, `name`, `applied`) VALUES
     (54, 'agenda', '0026_foto_servicio', UTC_TIMESTAMP(6)),
     (55, 'agenda', '0027_fotos_catalogo', UTC_TIMESTAMP(6)),
     (56, 'agenda', '0028_confirmacion_profesional', UTC_TIMESTAMP(6)),
-    (57, 'agenda', '0029_vencimiento_confirmacion', UTC_TIMESTAMP(6));
+    (57, 'agenda', '0029_vencimiento_confirmacion', UTC_TIMESTAMP(6)),
+    (58, 'agenda', '0030_lectura_notificaciones', UTC_TIMESTAMP(6));
 
 SET SESSION FOREIGN_KEY_CHECKS = @RG_BEAUTY_FK_ANTERIOR;
